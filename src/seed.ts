@@ -456,13 +456,35 @@ C3_COMPUTATION_MATH_001,Concept 3: Loops with Lists,(D) Computation,C3_COMPUTATI
 
 export async function seedQuestions() {
   const snap = await getDocs(collection(db, 'questions'));
-  if (!snap.empty) {
-    console.log('Questions already seeded');
+  if (snap.size >= 40) {
+    console.log('Questions already seeded with sufficient count:', snap.size);
     return;
   }
 
-  const lines = csvData.split('\n');
-  for (const line of lines) {
+  console.log('Starting seeding process... current count:', snap.size);
+  const rows: string[] = [];
+  let currentRow = '';
+  let inQuotesGlobal = false;
+  for (let i = 0; i < csvData.length; i++) {
+    const char = csvData[i];
+    if (char === '"') {
+      if (inQuotesGlobal && csvData[i + 1] === '"') {
+        currentRow += '""';
+        i++;
+      } else {
+        inQuotesGlobal = !inQuotesGlobal;
+        currentRow += '"';
+      }
+    } else if (char === '\n' && !inQuotesGlobal) {
+      if (currentRow.trim()) rows.push(currentRow);
+      currentRow = '';
+    } else {
+      currentRow += char;
+    }
+  }
+  if (currentRow.trim()) rows.push(currentRow);
+
+  for (const line of rows) {
     if (!line.trim()) continue;
     
     // Naive CSV split that handles quoted strings
@@ -509,7 +531,11 @@ export async function seedQuestions() {
       solutionCode
     };
 
-    await setDoc(doc(db, 'questions', id), questionData);
+    try {
+      await setDoc(doc(db, 'questions', id), questionData);
+    } catch (e) {
+      console.error('Seeding failed for question', id, e);
+    }
   }
   console.log('Seeding complete');
 }

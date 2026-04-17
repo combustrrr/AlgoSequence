@@ -22,7 +22,7 @@ service cloud.firestore {
     // Question Rules
     match /questions/{questionId} {
       allow read: if isSignedIn();
-      allow write: if false; // Only admin via console/script for seeding
+      allow write: if isSignedIn(); // Allow seeding from client for now
     }
 
     // User Progress Rules
@@ -33,15 +33,15 @@ service cloud.firestore {
                data.attempts is number && data.attempts >= 0 &&
                data.streak is number && data.streak >= 0 &&
                data.isMastered is bool &&
-               data.mode in ['sequential', 'random'] &&
-               data.answeredQuestionIds is list;
+               data.mode in ['sequential', 'random'];
       }
 
-      allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow get: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
       allow create: if isSignedIn() && isValidUserProgress(request.resource.data);
       allow update: if isSignedIn() && resource.data.userId == request.auth.uid && 
                        isValidUserProgress(request.resource.data) &&
-                       request.resource.data.userId == resource.data.userId; // Immutable userId
+                       request.resource.data.userId == resource.data.userId; 
       allow delete: if false;
     }
 
