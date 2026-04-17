@@ -56,6 +56,8 @@ export default function App() {
   } | null>(null);
   const [timeline, setTimeline] = useState<any[]>([]);
   const [actionToast, setActionToast] = useState<{ type: 'correct' | 'wrong' | 'hint', message: string } | null>(null);
+  const [aiHint, setAiHint] = useState<string | null>(null);
+  const [loadingHint, setLoadingHint] = useState(false);
   const timelineRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -135,6 +137,12 @@ export default function App() {
     }
   }, [user, currentConcept, loadQuestion]);
 
+  // Clear AI hint when question changes
+  useEffect(() => {
+    setAiHint(null);
+    setLoadingHint(false);
+  }, [question?.id]);
+
   const handleSubmit = async () => {
     if (!user || !progress || !question) return;
 
@@ -147,6 +155,42 @@ export default function App() {
     // Actually, I'll just show the result based on a "Correct/Incorrect" toggle for the user to see the algorithm.
     // BUT the prompt says "Submission Processor: Evaluates answers". 
     // I specify that execution is simulated or simplified for this prototype.
+  };
+
+  const requestAiHint = async () => {
+    if (!question) return;
+    
+    setLoadingHint(true);
+    setAiHint(null);
+    
+    try {
+      const response = await fetch("http://localhost:8000/api/generate-hint", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          question: question.problemText,
+          constraints: ""
+        })
+      });
+      
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+      
+      const data = await response.json();
+      setAiHint(data.hint);
+      
+      // Trigger algorithm rules for hint usage
+      processSubmission('Hint');
+      
+    } catch (error) {
+      console.error("Failed to get AI hint:", error);
+      setAiHint("⚠️ Hint service unavailable. Try again.");
+      // Still trigger hint logic even if AI fails
+      processSubmission('Hint');
+    } finally {
+      setLoadingHint(false);
+    }
   };
 
   const processSubmission = async (actionType: 'Correct' | 'Wrong' | 'Hint') => {
@@ -482,9 +526,39 @@ export default function App() {
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                       <ActionBtn onClick={() => processSubmission('Correct')} icon={<CheckCircle2 className="w-5 h-5"/>} label="Correct" color="bg-emerald-500/10 text-emerald-500 border-emerald-500/20 hover:bg-emerald-500 hover:text-white" disabled={masteryCelebration} />
                       <ActionBtn onClick={() => processSubmission('Wrong')} icon={<XCircle className="w-5 h-5"/>} label="Wrong" color="bg-red-500/10 text-red-500 border-red-500/20 hover:bg-red-500 hover:text-white" disabled={masteryCelebration} />
-                      <ActionBtn onClick={() => processSubmission('Hint')} icon={<Lightbulb className="w-5 h-5"/>} label="Use Hint" color="bg-amber-500/10 text-amber-500 border-amber-500/20 hover:bg-amber-500 hover:text-white" disabled={masteryCelebration} />
+                      <ActionBtn onClick={requestAiHint} icon={<Lightbulb className="w-5 h-5"/>} label={loadingHint ? "AI Thinking..." : "Use Hint"} color="bg-amber-500/10 text-amber-500 border-amber-500/20 hover:bg-amber-500 hover:text-white" disabled={masteryCelebration || loadingHint} />
                     </div>
                   </div>
+
+                  {/* AI HINT DISPLAY */}
+                  <AnimatePresence>
+                    {(aiHint || loadingHint) && (
+                      <motion.div
+                        initial={{ opacity: 0, y: 10 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -10 }}
+                        className="surface-app border-2 border-amber-500/30 rounded-2xl p-6 shadow-xl shadow-amber-500/10"
+                      >
+                        <div className="flex items-center gap-3 mb-4">
+                          <div className="p-2 bg-amber-500/10 rounded-lg">
+                            <Lightbulb className="w-5 h-5 text-amber-500" />
+                          </div>
+                          <h3 className="text-sm font-bold text-app-accent uppercase tracking-widest">
+                            {loadingHint ? "🤖 AI is analyzing your approach..." : "💡 AI Tutor Hint"}
+                          </h3>
+                        </div>
+                        
+                        {loadingHint ? (
+                          <div className="flex items-center gap-3 text-app-s">
+                            <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-amber-500" />
+                            <span className="text-sm">Generating personalized guidance...</span>
+                          </div>
+                        ) : (
+                          <p className="text-app-p leading-relaxed whitespace-pre-wrap">{aiHint}</p>
+                        )}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
 
                   {/* RECENT TRANSFORMATION */}
                   <AnimatePresence>
