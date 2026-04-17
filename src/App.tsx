@@ -56,7 +56,6 @@ export default function App() {
   } | null>(null);
   const [timeline, setTimeline] = useState<any[]>([]);
   const [actionToast, setActionToast] = useState<{ type: 'correct' | 'wrong' | 'hint', message: string } | null>(null);
-  const [isSimulatingSubmit, setIsSimulatingSubmit] = useState(false);
   const timelineRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -103,11 +102,32 @@ export default function App() {
     } catch(e) {}
   }, []);
 
+  const handleConceptSelect = async (conceptId: string) => {
+    if (!user) return;
+    setTimeline([]); // Flush timeline tracker for new concept
+    await sequencingService.startConcept(user.uid, conceptId);
+    setCurrentConcept(conceptId); // Trigger loadQuestion ONLY after DB is guaranteed zeroed
+  };
+
+  const handleResetSession = async () => {
+    if (!user || !currentConcept) return;
+    setTimeline([]); // Flush timeline tracker
+    await sequencingService.startConcept(user.uid, currentConcept);
+    
+    // Safety Behavior Toast
+    setActionToast({ type: 'hint', message: '🧪 Test session cleared. State reset to 0.' });
+    setTimeout(() => setActionToast(null), 3000);
+    
+    // Explicitly refetch the UI state locally
+    loadQuestion(user.uid, currentConcept);
+  };
+  
   useEffect(() => {
     if (user && !currentConcept) {
       loadConceptsInfo(user.uid);
     }
   }, [user, currentConcept, loadConceptsInfo]);
+
 
   useEffect(() => {
     if (user && currentConcept) {
@@ -131,6 +151,9 @@ export default function App() {
 
   const processSubmission = async (actionType: 'Correct' | 'Wrong' | 'Hint') => {
     if (!user || !progress || !question) return;
+
+    const isRetry = (progress.forcedRetries || 0) > 0;
+    const isNew = progress.forcedRetries === 0;
 
     const beforeState = {
       attempts: progress.attempts,
@@ -170,25 +193,44 @@ export default function App() {
       rule: result.rule as string,
       decision: result.decision as string
     });
+    
+    const displayErrorType = ERROR_TYPES.indexOf(question.errorType) !== -1 
+        ? question.errorType.replace(/^\([^)]+\)\s/, '') 
+        : question.errorType;
 
     setTimeline(prev => [
       ...prev,
-      { action: actionType, rule: result.rule, errorType: afterState.errorType, streak: afterState.streak, text: question.problemText }
+      { 
+         action: actionType, 
+         rule: result.rule, 
+         errorType: displayErrorType, 
+         streak: afterState.streak, 
+         text: question.problemText,
+         isNew: isNew,
+         modeUsed: beforeState.mode,
+         attempts: afterState.attempts
+      }
     ]);
 
-    if (result.isMastered && !progress.isMastered) {
+    const newlyMastered = (result.attempts >= 8 && result.streak >= 4) && !(progress.attempts >= 8 && progress.streak >= 4);
+
+    if (newlyMastered) {
       setMasteryCelebration(true);
+      setProgress(result); // Visually pop streak/attempts stats to target before blocking next
+      setTimeout(() => {
+        setMasteryCelebration(false);
+        const currentIdx = CONCEPTS_DATA.findIndex(c => c.id === currentConcept);
+        if (currentIdx !== -1 && currentIdx + 1 < CONCEPTS_DATA.length) {
+          handleConceptSelect(CONCEPTS_DATA[currentIdx + 1].id);
+        } else {
+          setCurrentConcept(null); // End of track
+        }
+      }, 5000);
+      return; // Do NOT load next question for current concept while celebrating
     }
 
     // Load next
     loadQuestion(user.uid, currentConcept!);
-  };
-
-  const handleSimulateSubmit = async () => {
-    setIsSimulatingSubmit(true);
-    await new Promise(r => setTimeout(r, 800)); // backend compile lag
-    setIsSimulatingSubmit(false);
-    processSubmission('Correct'); // default manual override demo
   };
 
   if (loading) {
@@ -260,7 +302,7 @@ export default function App() {
                   title={c.title} 
                   desc={c.desc} 
                   id={c.id}
-                  onSelect={setCurrentConcept}
+                  onSelect={handleConceptSelect}
                   icon={c.icon}
                   isMastered={isMastered}
                   isLocked={isLocked}
@@ -307,7 +349,19 @@ export default function App() {
             <div className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
             DB: Connected
           </div>
-          <button onClick={() => setCurrentConcept(null)} className="hover:text-app-p flex items-center gap-1 font-bold text-app-accent">
+          
+          <button 
+             onClick={handleResetSession} 
+             className="hover:text-app-p flex items-center gap-1 font-bold text-amber-500 hover:text-amber-400 bg-amber-500/10 px-3 py-1.5 rounded-full transition-colors"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            Reset Session
+          </button>
+
+          <button onClick={() => {
+            setCurrentConcept(null);
+            setTimeline([]);
+          }} className="hover:text-app-p flex items-center gap-1 font-bold text-app-accent">
             <LayoutDashboard className="w-3.5 h-3.5" />
             Module Select
           </button>
@@ -425,25 +479,10 @@ export default function App() {
                   {/* ACTION TRIGGER */}
                   <div className="space-y-4">
                     <h3 className="text-[11px] font-bold text-app-s uppercase tracking-[2px]">Select Engine Action</h3>
-                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                      <ActionBtn onClick={() => processSubmission('Correct')} icon={<CheckCircle2 className="w-5 h-5"/>} label="Correct" color="bg-emerald-500/10 text-emerald-500 border-emerald-500/20 hover:bg-emerald-500 hover:text-white" />
-                      <ActionBtn onClick={() => processSubmission('Wrong')} icon={<XCircle className="w-5 h-5"/>} label="Wrong" color="bg-red-500/10 text-red-500 border-red-500/20 hover:bg-red-500 hover:text-white" />
-                      <ActionBtn onClick={() => processSubmission('Hint')} icon={<Lightbulb className="w-5 h-5"/>} label="Use Hint" color="bg-amber-500/10 text-amber-500 border-amber-500/20 hover:bg-amber-500 hover:text-white" />
-                      <button 
-                        onClick={handleSimulateSubmit}
-                        disabled={isSimulatingSubmit}
-                        className={cn(
-                          "surface-app rounded-xl border p-4 flex items-center justify-center gap-2 font-bold transition-all shadow-sm outline-none", 
-                          "bg-app-accent text-white border-app-accent hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
-                        )}>
-                        {isSimulatingSubmit ? (
-                          <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-white" />
-                        ) : (
-                          <>
-                            <Zap className="w-5 h-5"/>Submit Solution
-                          </>
-                        )}
-                      </button>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                      <ActionBtn onClick={() => processSubmission('Correct')} icon={<CheckCircle2 className="w-5 h-5"/>} label="Correct" color="bg-emerald-500/10 text-emerald-500 border-emerald-500/20 hover:bg-emerald-500 hover:text-white" disabled={masteryCelebration} />
+                      <ActionBtn onClick={() => processSubmission('Wrong')} icon={<XCircle className="w-5 h-5"/>} label="Wrong" color="bg-red-500/10 text-red-500 border-red-500/20 hover:bg-red-500 hover:text-white" disabled={masteryCelebration} />
+                      <ActionBtn onClick={() => processSubmission('Hint')} icon={<Lightbulb className="w-5 h-5"/>} label="Use Hint" color="bg-amber-500/10 text-amber-500 border-amber-500/20 hover:bg-amber-500 hover:text-white" disabled={masteryCelebration} />
                     </div>
                   </div>
 
@@ -508,7 +547,16 @@ export default function App() {
                            onClick={() => alert(`Reviewing Past Challenge:\n\n${step.text}`)}
                         >
                           <div className="flex justify-between items-center border-b border-app-border/50 pb-2">
-                            <span className="text-[10px] text-app-s font-mono">STEP {i+1}</span>
+                            <span className="text-[10px] text-app-s font-mono flex items-center">
+                               STEP {i+1}
+                               {/* @ts-ignore */}
+                               <span className={cn("ml-2 font-bold px-1 rounded bg-black/10", step.modeUsed === 'random' ? 'text-amber-500' : 'text-app-p')}>
+                               {/* @ts-ignore */}
+                                 {step.modeUsed === 'random' ? '[RND]' : '[SEQ]'}
+                               </span>
+                               {/* @ts-ignore */}
+                               <span className="ml-1 px-1 rounded bg-black/10">{step.isNew ? '[New]' : '[Retry]'}</span>
+                            </span>
                             <span className={cn(
                               "text-[10px] font-bold uppercase px-2 py-0.5 rounded flex items-center gap-1 min-w-[70px] justify-center", 
                               step.action === 'Correct' ? 'bg-emerald-500 text-white' : 
@@ -518,15 +566,21 @@ export default function App() {
                               {step.action === 'Correct' ? '✅' : '❌'} {step.action}
                             </span>
                           </div>
+                          
                           <div className="text-sm font-bold truncate text-app-p">{step.errorType}</div>
-                          <div className="flex items-center gap-1.5 text-[11px] font-bold">
-                            {step.streak > 0 ? (
-                               <div className="flex items-center gap-1 text-orange-500 bg-orange-500/10 px-1.5 py-0.5 rounded">
-                                 <span>🔥</span> x{step.streak}
-                               </div>
-                            ) : (
-                               <div className="text-app-s flex items-center gap-1 px-1.5 py-0.5"><Trophy className="w-3 h-3 opacity-50" /> 0</div>
-                            )}
+                          
+                          <div className="flex items-center justify-between text-[11px] font-bold mt-2">
+                             <div className="flex items-center gap-1">
+                               {step.streak > 0 ? (
+                                  <div className="flex items-center gap-1 text-orange-500 bg-orange-500/10 px-1.5 py-0.5 rounded">
+                                    <span>🔥</span> x{step.streak}
+                                  </div>
+                               ) : (
+                                  <div className="text-app-s flex items-center gap-1 px-1.5 py-0.5"><Trophy className="w-3 h-3 opacity-50" /> 0</div>
+                               )}
+                             </div>
+                             {/* @ts-ignore */}
+                             <div className="text-app-p font-mono">Att: {step.attempts}</div>
                           </div>
                         </div>
                       ))}
@@ -670,12 +724,13 @@ export default function App() {
   );
 }
 
-function ActionBtn({ onClick, icon, label, color }: { onClick: () => void, icon: React.ReactNode, label: string, color: string }) {
+function ActionBtn({ onClick, icon, label, color, disabled }: { onClick: () => void, icon: React.ReactNode, label: string, color: string, disabled?: boolean }) {
   return (
     <button 
       onClick={onClick}
+      disabled={disabled}
       className={cn(
-        "flex flex-col items-center justify-center p-4 rounded-xl border transition-all active:scale-95 gap-2 font-bold",
+        "flex flex-col items-center justify-center p-4 rounded-xl border transition-all active:scale-95 gap-2 font-bold disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100",
         color
       )}
     >

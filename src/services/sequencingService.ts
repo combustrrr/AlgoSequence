@@ -14,16 +14,16 @@ import {
 import { db, auth } from '../firebase.ts';
 
 export const ERROR_TYPES = [
-  'Syntax',
-  '(J) Conceptual',
-  '(A) Input',
-  '(C) Variable',
-  '(H) Array/String',
-  '(E) Condition',
+  '(A) Syntax',
+  '(B) Conceptual',
+  '(C) Input',
+  '(D) Variable',
+  '(E) Array/String',
+  '(F) Condition',
   '(G) Loop',
-  '(D) Computation',
-  '(F) Branching',
-  '(B) Output'
+  '(H) Computation',
+  '(I) Branching',
+  '(J) Output'
 ];
 
 export interface Question {
@@ -80,6 +80,40 @@ export const sequencingService = {
     });
   },
 
+  async startConcept(userId: string, conceptId: string): Promise<void> {
+    const q = query(
+      collection(db, 'userProgress'),
+      where('userId', '==', userId),
+      where('conceptId', '==', conceptId),
+      limit(1)
+    );
+    const snap = await getDocs(q);
+    
+    const resetData = {
+      attempts: 0,
+      streak: 0,
+      mode: 'sequential',
+      currentErrorTypeIndex: 0,
+      lastErrorTypeIndex: null,
+      forcedRetries: 0,
+      answeredQuestionIds: [],
+      recentQuestionIds: []
+      // We do not reset isMastered so they keep the badge on the menu, 
+      // but they can practice again from zero.
+    };
+
+    if (!snap.empty) {
+       await updateDoc(snap.docs[0].ref, resetData);
+    } else {
+       await addDoc(collection(db, 'userProgress'), {
+         userId,
+         conceptId,
+         isMastered: false,
+         ...resetData
+       });
+    }
+  },
+
   async getUserProgress(userId: string, conceptId: string): Promise<UserProgress> {
     const q = query(
       collection(db, 'userProgress'),
@@ -128,20 +162,6 @@ export const sequencingService = {
         ? pickRandomExcluding(ERROR_TYPES.length, progress.lastErrorTypeIndex)
         : progress.currentErrorTypeIndex;
     
-    // Safety check for sequential mode looking for empty pools
-    if (progress.mode === 'sequential') {
-      let foundAvailable = false;
-      for(let i=0; i<ERROR_TYPES.length; i++) {
-         let checkType = ERROR_TYPES[(progress.currentErrorTypeIndex + i) % ERROR_TYPES.length];
-         if (bank.filter(q => q.errorType === checkType && !progress.answeredQuestionIds.includes(q.id)).length > 0) {
-            targetErrorTypeIndex = (progress.currentErrorTypeIndex + i) % ERROR_TYPES.length;
-            foundAvailable = true;
-            break;
-         }
-      }
-      // If nothing found normally, it will fallback below
-    }
-
     let targetErrorType = ERROR_TYPES[targetErrorTypeIndex];
     let pool = bank.filter(q => q.errorType === targetErrorType);
     
@@ -178,7 +198,8 @@ export const sequencingService = {
     const progress = snap.data() as UserProgress;
 
     const isFirstTime = !(progress.answeredQuestionIds || []).includes(question.id);
-    const breaksStreak = !isCorrect || usedHint;
+    const isRetry = (progress.forcedRetries || 0) > 0;
+    const goldenYes = isCorrect && !usedHint && isFirstTime;
     const qErrorTypeIndex = ERROR_TYPES.indexOf(question.errorType);
 
     let { attempts, streak, mode, currentErrorTypeIndex, lastErrorTypeIndex, forcedRetries, answeredQuestionIds, recentQuestionIds, isMastered } = progress;
@@ -193,63 +214,67 @@ export const sequencingService = {
 
     const CONFIG = { minAttempts: 8, requiredStreak: 4, maxForcedRetries: 2, exclusionLimit: 3 };
 
-    if (breaksStreak) {
-      streak = 0;
-      lastErrorTypeIndex = qErrorTypeIndex;
+    if (isFirstTime) {
+      answeredQuestionIds.push(question.id);
+    }
+    recentQuestionIds.push(question.id);
+    if (recentQuestionIds.length > CONFIG.exclusionLimit) recentQuestionIds.shift();
 
-      if (isFirstTime) {
-         attempts++;
-         // Not adding to answeredQuestionIds here so it can be retried eventually
-      }
-
+    if (goldenYes) {
+      // ✅ [YES] Path
+      streak++;
+      if (isFirstTime && !isRetry) attempts++;
+      forcedRetries = 0;
+      
       if (mode === 'sequential') {
-         forcedRetries = Math.min(forcedRetries + 1, CONFIG.maxForcedRetries);
-         rule = usedHint ? "Hint Used → Penalize Streak + Strict Re-solve" : "Incorrect Answer → Strict Re-solve";
-         decision = `Strict routing locked on: ${ERROR_TYPES[currentErrorTypeIndex].replace(/^\\([^\\)]+\\)\\s/, '')}`;
+          currentErrorTypeIndex = (qErrorTypeIndex + 1) % ERROR_TYPES.length;
+          rule = "Correct Answer → Advance Sequence";
+          decision = `Advancing logic queue to: ${ERROR_TYPES[currentErrorTypeIndex].replace(/^\([^)]+\)\s/, '')}`;
       } else {
-         if (forcedRetries < CONFIG.maxForcedRetries) {
-            forcedRetries++;
-            rule = usedHint ? "Hint Used → Penalize Streak + Soft Re-solve" : "Incorrect Answer → Forced Re-solve";
-            decision = `Forced retry #${forcedRetries} on same type: ${ERROR_TYPES[qErrorTypeIndex].replace(/^\\([^\\)]+\\)\\s/, '')}`;
+          rule = "Correct Answer → Random Indexed";
+          decision = "Module node successfully indexed";
+      }
+    } else {
+      // ❌ [NO] Path
+      streak = 0;
+      if (isFirstTime && !isRetry) attempts++;
+      
+      if (forcedRetries < CONFIG.maxForcedRetries) {
+         forcedRetries++;
+         rule = usedHint ? "Hint Used → Penalize Streak + Soft Re-solve" : "Incorrect Answer → Forced Re-solve";
+         if (mode === 'sequential') {
+            decision = `Strict routing locked on: ${ERROR_TYPES[qErrorTypeIndex].replace(/^\([^)]+\)\s/, '')}`;
          } else {
-            forcedRetries = 0;
-            rule = "Max Retries Reached → Escape Deadlock";
+            decision = `Random mode locked on same type: ${ERROR_TYPES[qErrorTypeIndex].replace(/^\([^)]+\)\s/, '')}`;
+         }
+      } else {
+         forcedRetries = 0;
+         rule = "Max Retries Reached → Escape Deadlock";
+         if (mode === 'sequential') {
+            currentErrorTypeIndex = (qErrorTypeIndex + 1) % ERROR_TYPES.length;
+            decision = `Advancing to next error type algorithm: ${ERROR_TYPES[currentErrorTypeIndex].replace(/^\([^)]+\)\s/, '')}`;
+         } else {
             decision = "Advancing strictly to new random type";
          }
       }
-    } else {
-      // ✅ Correct, No Hint
-      if (isFirstTime) {
-         attempts++;
-         streak++;
-         answeredQuestionIds.push(question.id);
-         recentQuestionIds.push(question.id);
-         if (recentQuestionIds.length > CONFIG.exclusionLimit) recentQuestionIds.shift();
-         forcedRetries = 0;
-         
-         if (mode === 'sequential') {
-             currentErrorTypeIndex = (currentErrorTypeIndex + 1) % ERROR_TYPES.length;
-         }
+    }
+    
+    // Always assign lastErrorTypeIndex to the current question so Random Mode doesn't repeat it
+    lastErrorTypeIndex = qErrorTypeIndex;
 
-         if (attempts >= CONFIG.minAttempts && streak >= CONFIG.requiredStreak) {
-             rule = "Gate Passed + Streak Sufficient → Mastery Unlocked";
-             decision = "Logic Sequence Complete";
-             isMastered = true;
-         } else if (attempts >= CONFIG.minAttempts && streak < CONFIG.requiredStreak) {
-             mode = 'random';
-             rule = "Gate Passed but Low Streak → Mode Drift";
-             decision = "Sequential Lock Released → Moving to Random Mode";
-         } else {
-             rule = "Correct Answer → Advance Sequence";
-             decision = mode === 'sequential' 
-               ? `Advancing logic queue to: ${ERROR_TYPES[currentErrorTypeIndex].replace(/^\\([^\\)]+\\)\\s/, '')}`
-               : "Module node successfully indexed";
-         }
-      } else {
-         rule = "Repeated Mastery Try → Score Frozen";
-         decision = "Verifying external resilience";
-         forcedRetries = 0;
-      }
+    // Check: Attempts >= 8?
+    if (attempts >= CONFIG.minAttempts) {
+        if (streak >= CONFIG.requiredStreak) {
+            isMastered = true;
+            rule = "Gate Passed + Streak Sufficient → Mastery Unlocked";
+            decision = "Logic Sequence Complete";
+        } else {
+            if (mode === 'sequential') {
+                mode = 'random';
+                rule = "Gate Passed but Low Streak → Mode Drift";
+                decision = "Sequential Lock Released → Moving to Random Mode";
+            }
+        }
     }
 
     // Update DB
