@@ -1,0 +1,66 @@
+{
+  "entities": {
+    "Question": {
+      "title": "Question",
+      "description": "A coding question with test cases and metadata",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "concept": { "type": "string" },
+        "errorType": { "type": "string" },
+        "clusterId": { "type": "string" },
+        "trapDesc": { "type": "string" },
+        "problemText": { "type": "string" },
+        "testCases": { "type": "array" },
+        "solutionCode": { "type": "string" }
+      },
+      "required": ["id", "concept", "errorType", "problemText", "testCases", "solutionCode"]
+    },
+    "UserProgress": {
+      "title": "User Progress",
+      "description": "Tracks user progress for a specific concept",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "conceptId": { "type": "string" },
+        "attempts": { "type": "number" },
+        "streak": { "type": "number" },
+        "isMastered": { "type": "boolean" },
+        "mode": { "type": "string", "enum": ["sequential", "random"] },
+        "currentErrorTypeIndex": { "type": "number" },
+        "lastQuestionId": { "type": "string" },
+        "answeredQuestionIds": { "type": "array" }
+      },
+      "required": ["userId", "conceptId", "attempts", "streak", "isMastered", "mode"]
+    },
+    "Submission": {
+      "title": "Submission",
+      "description": "User's answer submission history",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "questionId": { "type": "string" },
+        "conceptId": { "type": "string" },
+        "userCode": { "type": "string" },
+        "isCorrect": { "type": "boolean" },
+        "usedHint": { "type": "boolean" },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "questionId", "isCorrect", "timestamp"]
+    }
+  },
+  "firestore": {
+    "/questions/{questionId}": {
+      "schema": "Question",
+      "description": "Collection of learning questions"
+    },
+    "/userProgress/{progressId}": {
+      "schema": "UserProgress",
+      "description": "User progress per concept"
+    },
+    "/submissions/{submissionId}": {
+      "schema": "Submission",
+      "description": "User submission history"
+    }
+  }
+}
