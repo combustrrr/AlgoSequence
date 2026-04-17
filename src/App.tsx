@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { 
   onAuthStateChanged, 
   signInWithPopup, 
@@ -21,7 +21,8 @@ import {
   LayoutDashboard,
   BrainCircuit,
   LogOut,
-  ChevronLeft
+  ChevronLeft,
+  Lock
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import Confetti from 'react-confetti';
@@ -29,17 +30,40 @@ import { seedQuestions } from './seed';
 
 const provider = new GoogleAuthProvider();
 
+const CONCEPTS_DATA = [
+  { id: "Concept 1: Conditionals [If-else]", title: "Conditionals", desc: "Logic branching with if-else statements.", icon: <Zap className="w-6 h-6 text-yellow-500" /> },
+  { id: "Concept 3: Loops with Lists", title: "Loops with Lists", desc: "Iterating through data and complex patterns.", icon: <RotateCcw className="w-6 h-6 text-blue-500" /> },
+  { id: "Concept 5: Dictionaries", title: "Dictionaries", desc: "Key-value pair data structures.", icon: <BrainCircuit className="w-6 h-6 text-purple-500" /> }
+];
+
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [currentConcept, setCurrentConcept] = useState<string | null>(null);
   const [question, setQuestion] = useState<Question | null>(null);
   const [progress, setProgress] = useState<UserProgress | null>(null);
-  const [userCode, setUserCode] = useState('');
+  const [allProgress, setAllProgress] = useState<Record<string, UserProgress>>({});
   const [feedback, setFeedback] = useState<{ isCorrect: boolean; message: string } | null>(null);
   const [masteryCelebration, setMasteryCelebration] = useState(false);
   const [streakResetWarning, setStreakResetWarning] = useState(false);
   const [fetchingQuestion, setFetchingQuestion] = useState(false);
+  const [lastAction, setLastAction] = useState<{
+    action: 'Correct' | 'Wrong' | 'Hint';
+    before: { attempts: number; streak: number; errorType: string; mode: string };
+    after: { attempts: number; streak: number; errorType: string; mode: string };
+    rule: string;
+    decision: string;
+  } | null>(null);
+  const [timeline, setTimeline] = useState<any[]>([]);
+  const [actionToast, setActionToast] = useState<{ type: 'correct' | 'wrong' | 'hint', message: string } | null>(null);
+  const [isSimulatingSubmit, setIsSimulatingSubmit] = useState(false);
+  const timelineRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (timelineRef.current) {
+      timelineRef.current.scrollLeft = timelineRef.current.scrollWidth;
+    }
+  }, [timeline]);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
@@ -54,21 +78,36 @@ export default function App() {
   const loadQuestion = useCallback(async (userId: string, conceptId: string) => {
     setFetchingQuestion(true);
     setFeedback(null);
-    setUserCode('');
     try {
-      const prog = await sequencingService.getUserProgress(userId, conceptId);
+      const progs = await sequencingService.getAllProgress(userId);
+      const progMap = progs.reduce((acc, p) => ({...acc, [p.conceptId]: p}), {});
+      setAllProgress(progMap);
+      
+      const prog = progs.find(p => p.conceptId === conceptId) || await sequencingService.getUserProgress(userId, conceptId);
       setProgress(prog);
+
       const nextQ = await sequencingService.getNextQuestion(userId, conceptId);
       setQuestion(nextQ);
-      if (nextQ) {
-         setUserCode("def solve(input_data):\n    # Write your code here\n    pass");
-      }
     } catch (error) {
       console.error('Error loading question:', error);
     } finally {
       setFetchingQuestion(false);
     }
   }, []);
+
+  const loadConceptsInfo = useCallback(async (uid: string) => {
+    try {
+      const progs = await sequencingService.getAllProgress(uid);
+      const map = progs.reduce((acc, p) => ({...acc, [p.conceptId]: p}), {});
+      setAllProgress(map);
+    } catch(e) {}
+  }, []);
+
+  useEffect(() => {
+    if (user && !currentConcept) {
+      loadConceptsInfo(user.uid);
+    }
+  }, [user, currentConcept, loadConceptsInfo]);
 
   useEffect(() => {
     if (user && currentConcept) {
@@ -90,13 +129,24 @@ export default function App() {
     // I specify that execution is simulated or simplified for this prototype.
   };
 
-  const processSubmission = async (isCorrect: boolean, usedHint: boolean) => {
+  const processSubmission = async (actionType: 'Correct' | 'Wrong' | 'Hint') => {
     if (!user || !progress || !question) return;
 
-    if (!isCorrect && progress.streak > 0) {
-      setStreakResetWarning(true);
-      setTimeout(() => setStreakResetWarning(false), 2000);
-    }
+    const beforeState = {
+      attempts: progress.attempts,
+      streak: progress.streak,
+      errorType: ERROR_TYPES[progress.currentErrorTypeIndex].replace(/^\([^)]+\)\s/, ''),
+      mode: progress.mode
+    };
+
+    const isCorrect = actionType === 'Correct';
+    const usedHint = actionType === 'Hint';
+
+    if (actionType === 'Correct') setActionToast({ type: 'correct', message: '✅ Correct' });
+    else if (actionType === 'Wrong') setActionToast({ type: 'wrong', message: '❌ Try again' });
+    else if (actionType === 'Hint') setActionToast({ type: 'hint', message: '💡 Hint used' });
+
+    setTimeout(() => setActionToast(null), 3000);
 
     const result = await sequencingService.submitAnswer(
       user.uid,
@@ -106,12 +156,39 @@ export default function App() {
       usedHint
     );
 
+    const afterState = {
+      attempts: result.attempts,
+      streak: result.streak,
+      errorType: ERROR_TYPES[result.currentErrorTypeIndex].replace(/^\([^)]+\)\s/, ''),
+      mode: result.mode
+    };
+
+    setLastAction({
+      action: actionType as any,
+      before: beforeState,
+      after: afterState,
+      rule: result.rule as string,
+      decision: result.decision as string
+    });
+
+    setTimeline(prev => [
+      ...prev,
+      { action: actionType, rule: result.rule, errorType: afterState.errorType, streak: afterState.streak, text: question.problemText }
+    ]);
+
     if (result.isMastered && !progress.isMastered) {
       setMasteryCelebration(true);
     }
 
     // Load next
     loadQuestion(user.uid, currentConcept!);
+  };
+
+  const handleSimulateSubmit = async () => {
+    setIsSimulatingSubmit(true);
+    await new Promise(r => setTimeout(r, 800)); // backend compile lag
+    setIsSimulatingSubmit(false);
+    processSubmission('Correct'); // default manual override demo
   };
 
   if (loading) {
@@ -173,27 +250,23 @@ export default function App() {
           </header>
 
           <main className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            <ConceptCard 
-              title="Conditionals" 
-              desc="Logic branching with if-else statements." 
-              id="Concept 1: Conditionals [If-else]"
-              onSelect={setCurrentConcept}
-              icon={<Zap className="w-6 h-6 text-yellow-500" />}
-            />
-            <ConceptCard 
-              title="Loops with Lists" 
-              desc="Iterating through data and complex patterns." 
-              id="Concept 3: Loops with Lists"
-              onSelect={setCurrentConcept}
-              icon={<RotateCcw className="w-6 h-6 text-blue-500" />}
-            />
-            <ConceptCard 
-              title="Dictionaries" 
-              desc="Key-value pair data structures." 
-              id="Concept 5: Dictionaries"
-              onSelect={setCurrentConcept}
-              icon={<BrainCircuit className="w-6 h-6 text-purple-500" />}
-            />
+            {CONCEPTS_DATA.map((c, i) => {
+              const isMastered = allProgress[c.id]?.isMastered || false;
+              const isLocked = i > 0 && !allProgress[CONCEPTS_DATA[i-1].id]?.isMastered;
+              return (
+                <ConceptCard 
+                  // @ts-ignore
+                  key={c.id}
+                  title={c.title} 
+                  desc={c.desc} 
+                  id={c.id}
+                  onSelect={setCurrentConcept}
+                  icon={c.icon}
+                  isMastered={isMastered}
+                  isLocked={isLocked}
+                />
+              );
+            })}
           </main>
         </div>
       </div>
@@ -201,7 +274,26 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-app text-app-p flex flex-col h-screen overflow-hidden">
+    <div className="min-h-screen bg-app text-app-p flex flex-col h-screen overflow-hidden relative">
+      {/* Toast Overlay */}
+      <AnimatePresence>
+        {actionToast && (
+          <motion.div
+            initial={{ opacity: 0, y: -20, scale: 0.9 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.9 }}
+            className="absolute top-24 left-1/2 -translate-x-1/2 z-50 px-6 py-3 rounded-full text-white font-bold tracking-wide shadow-2xl flex items-center gap-3 backdrop-blur-md"
+            style={{ 
+              backgroundColor: actionToast.type === 'correct' ? 'rgba(16, 185, 129, 0.9)' : 
+                               actionToast.type === 'wrong' ? 'rgba(239, 68, 68, 0.9)' : 
+                               'rgba(245, 158, 11, 0.9)'
+            }}
+          >
+            {actionToast.message}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {masteryCelebration && <Confetti recycle={false} onConfettiComplete={() => setMasteryCelebration(false)} />}
       
       {/* Universal Header */}
@@ -215,44 +307,68 @@ export default function App() {
             <div className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
             DB: Connected
           </div>
-          <div className="flex items-center gap-2">
-            <div className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-            Engine: {progress?.mode || 'Active'}
-          </div>
-          <button onClick={() => setCurrentConcept(null)} className="hover:text-app-p flex items-center gap-1">
+          <button onClick={() => setCurrentConcept(null)} className="hover:text-app-p flex items-center gap-1 font-bold text-app-accent">
             <LayoutDashboard className="w-3.5 h-3.5" />
-            Concepts
+            Module Select
           </button>
         </div>
       </header>
+
+      {/* State Status Bar (Part D) */}
+      <div className="h-10 border-b border-app-border/50 bg-app-bg flex items-center justify-around px-8 shrink-0 shadow-sm z-10 text-[10px] uppercase tracking-widest font-bold">
+        <div className="flex items-center gap-3">
+          <span className="text-app-s" title="How many UNIQUE questions student has seen">Attempts</span>
+          <span className="text-app-p font-mono text-sm">{progress?.attempts || 0}/8+</span>
+        </div>
+        <div className="w-px h-4 bg-app-border"></div>
+        <div className="flex items-center gap-3">
+          <span className="text-app-s" title="How many correct answers in a row (no hints)">Streak</span>
+          <span className="text-emerald-500 font-mono text-sm">{progress?.streak || 0}/4</span>
+        </div>
+        <div className="w-px h-4 bg-app-border"></div>
+        <div className="flex items-center gap-3">
+          <span className="text-app-s" title="Routing algorithm state">Mode</span>
+          <span className={cn("font-mono text-sm", progress?.mode === 'random' ? 'text-amber-500' : 'text-app-accent')}>{progress?.mode?.toUpperCase() || 'SEQUENTIAL'}</span>
+        </div>
+        <div className="w-px h-4 bg-app-border"></div>
+        <div className="flex items-center gap-3">
+          <span className="text-app-s" title="Which error type comes next">Next</span>
+          <span className="text-app-p font-mono text-sm">{ERROR_TYPES[progress?.errorTypeIndex || 0]}</span>
+        </div>
+      </div>
 
       <div className="flex flex-1 overflow-hidden">
         {/* Sidebar - Navigation/Context */}
         <aside className="w-60 border-r border-app-border flex flex-col hidden lg:flex bg-app-surface overflow-y-auto p-6 scrollbar-hide">
           <div className="sidebar-title text-[11px] uppercase tracking-[1px] text-app-s mb-6 font-semibold">Sequence Control</div>
           <div className="space-y-1">
-            {ERROR_TYPES.map((type, idx) => (
+            {ERROR_TYPES.map((type, idx) => {
+              const isCurrent = progress?.mode === 'sequential' && progress.currentErrorTypeIndex === idx;
+              const isPast = progress && idx < progress.currentErrorTypeIndex;
+              const isFuture = progress && progress.mode === 'sequential' && idx > progress.currentErrorTypeIndex;
+
+              return (
               <div 
                 key={type}
                 className={cn(
                   "flex items-center gap-3 p-2.5 rounded-lg text-sm transition-all duration-200 cursor-default",
-                  progress?.currentErrorTypeIndex === idx 
-                    ? "bg-app-accent/15 text-app-accent font-medium shadow-sm" 
-                    : idx < (progress?.currentErrorTypeIndex || 0)
-                    ? "text-emerald-500/80"
-                    : "text-app-s opacity-50"
+                  isCurrent ? "bg-app-accent/15 text-app-accent font-medium shadow-sm" : "",
+                  (!isCurrent && !isFuture) ? "text-emerald-500/80" : "",
+                  isFuture ? "text-app-s opacity-30" : ""
                 )}
               >
-                <div className="w-4 flex justify-center shrink-0">
-                  {idx < (progress?.currentErrorTypeIndex || 0) ? (
+                <div className="w-4 flex justify-center shrink-0 text-[10px] font-bold">
+                  {isCurrent ? (
+                    "▶"
+                  ) : isPast ? (
                     <CheckCircle2 className="w-4 h-4" />
                   ) : (
-                    <span className="font-mono text-[10px]">{idx + 1}</span>
+                    <span>{idx + 1}</span>
                   )}
                 </div>
                 <span className="truncate">{type.replace(/^\([^)]+\)\s/, '')}</span>
               </div>
-            ))}
+            )})}
           </div>
         </aside>
 
@@ -278,110 +394,147 @@ export default function App() {
                   animate={{ opacity: 1, y: 0 }}
                   className="space-y-8"
                 >
-                  {/* Section Title */}
-                  <div className="flex justify-between items-center">
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2 text-app-accent">
-                        <span className="font-mono text-xs tracking-widest">{question.id}</span>
-                        <span className="text-app-border">|</span>
-                        <span className="text-xs font-bold uppercase tracking-widest">{question.errorType.replace(/^\([^)]+\)\s/, '')}</span>
-                      </div>
-                      <h2 className="text-2xl font-bold text-app-p tracking-tight">Active Challenge</h2>
-                    </div>
-                    <div className="bg-app-surface border border-app-border rounded-lg p-1 flex">
-                      <button className="px-3 py-1 text-[11px] bg-app-border text-white rounded font-medium">Logic Stream</button>
-                      <button className="px-3 py-1 text-[11px] text-app-s hover:text-app-p font-medium">Trace logs</button>
-                    </div>
-                  </div>
-
-                  {/* Problem Description Card */}
-                  <div className="surface-app border border-app-border rounded-xl p-8 shadow-sm">
-                    <p className="text-xl leading-relaxed text-app-p font-medium">
-                      {question.problemText}
-                    </p>
-                  </div>
-
-                  {/* Editor Simulation */}
+                  {/* Current Question */}
                   <div className="space-y-4">
-                    <div className="surface-app rounded-xl border border-app-border overflow-hidden shadow-xl">
-                      <div className="px-4 py-2.5 bg-black/20 border-b border-app-border flex items-center justify-between">
-                        <div className="flex items-center gap-3">
-                          <BrainCircuit className="w-4 h-4 text-app-accent" />
-                          <span className="text-xs font-mono text-app-s tracking-tight truncate">sequence_engine.py</span>
+                    <div className="flex justify-between items-end">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <div className="text-[10px] font-bold text-app-accent uppercase tracking-[2px]">Primary Challenge</div>
+                          {(progress?.forcedRetries ?? 0) > 0 && (
+                            <span className="bg-orange-500 text-white text-[10px] px-2 py-0.5 rounded font-bold uppercase tracking-wider">
+                              Retry #{(progress?.forcedRetries ?? 0)} of 2
+                            </span>
+                          )}
                         </div>
-                        <div className="flex gap-1.5 opacity-30">
-                          <div className="w-1.5 h-1.5 rounded-full bg-white" />
-                          <div className="w-1.5 h-1.5 rounded-full bg-white" />
-                          <div className="w-1.5 h-1.5 rounded-full bg-white" />
-                        </div>
+                        <h2 className="text-2xl font-bold text-app-p tracking-tight">{currentConcept}</h2>
                       </div>
-                      <textarea
-                        value={userCode}
-                        onChange={(e) => setUserCode(e.target.value)}
-                        spellCheck={false}
-                        className="w-full h-80 p-8 bg-black/10 text-app-p font-mono text-sm focus:outline-none resize-none leading-relaxed"
-                      />
-                    </div>
-
-                    <div className="flex gap-4">
-                      <button 
-                        onClick={() => processSubmission(true, false)}
-                        className="flex-1 bg-app-accent hover:bg-app-accent/90 text-white font-bold py-4 rounded-xl shadow-lg shadow-app-accent/20 transition-all active:scale-[0.98] flex items-center justify-center gap-2"
-                      >
-                        <CheckCircle2 className="w-5 h-5" />
-                        Execute Logic (Correct)
-                      </button>
-                      <button 
-                        onClick={() => processSubmission(false, false)}
-                        className="px-8 surface-app hover:bg-app-border/40 text-app-p font-semibold rounded-xl border border-app-border transition-colors active:scale-[0.98]"
-                      >
-                        Force Exception (Incorrect)
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Trap/Hint Alert */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    <div className="bg-app-accent/5 rounded-xl p-6 border border-app-accent/10">
-                      <div className="text-app-accent font-bold flex items-center gap-2 mb-3 text-xs uppercase tracking-widest">
-                        <Info className="w-4 h-4" />
-                        Trap Description
+                      <div className="text-right">
+                        <div className="text-[10px] font-bold text-app-s uppercase tracking-[2px]">Error Vector</div>
+                        <div className="text-xs font-mono text-app-p">{question.errorType}</div>
                       </div>
-                      <p className="text-sm text-app-s italic leading-relaxed">
-                        "{question.trapDesc}"
+                    </div>
+                    
+                    <div className="surface-app border border-app-border rounded-2xl p-8 shadow-xl relative overflow-hidden group">
+                      <div className="absolute top-0 left-0 w-1 h-full bg-app-accent/30" />
+                      <p className="text-xl leading-relaxed text-app-p font-medium">
+                        {question.problemText}
                       </p>
                     </div>
-                    <button 
-                      onClick={() => processSubmission(true, true)}
-                      className="group p-6 surface-app border border-app-border rounded-xl hover:border-app-accent/50 transition-all text-left flex flex-col justify-between"
-                    >
-                      <div className="flex items-center gap-2 text-amber-500 font-bold text-xs uppercase tracking-widest mb-3">
-                        <Lightbulb className="w-4 h-4" />
-                        Strategy Hint
-                      </div>
-                      <div className="flex items-center justify-between text-app-s group-hover:text-app-p transition-colors italic text-sm">
-                        Access relational derivation hints for current node.
-                        <ChevronRight className="w-4 h-4 transform group-hover:translate-x-1 transition-transform" />
-                      </div>
-                    </button>
                   </div>
 
-                  {/* Test Runner View */}
+                  {/* ACTION TRIGGER */}
                   <div className="space-y-4">
-                    <h4 className="text-[11px] font-bold text-app-s uppercase tracking-[2px] px-1">Unit Test Runner</h4>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                      {question.testCases.filter(t => !t.hidden).map((test, i) => (
-                        <div key={i} className="px-4 py-3 surface-app rounded-xl border border-app-border flex justify-between items-center text-[13px] font-mono group hover:border-app-accent/20 transition-colors">
-                          <div className="flex items-center gap-3">
-                            <span className="text-app-accent opacity-50 text-[10px]">IN</span>
-                            <span className="text-app-p">{JSON.stringify(test.input)}</span>
+                    <h3 className="text-[11px] font-bold text-app-s uppercase tracking-[2px]">Select Engine Action</h3>
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                      <ActionBtn onClick={() => processSubmission('Correct')} icon={<CheckCircle2 className="w-5 h-5"/>} label="Correct" color="bg-emerald-500/10 text-emerald-500 border-emerald-500/20 hover:bg-emerald-500 hover:text-white" />
+                      <ActionBtn onClick={() => processSubmission('Wrong')} icon={<XCircle className="w-5 h-5"/>} label="Wrong" color="bg-red-500/10 text-red-500 border-red-500/20 hover:bg-red-500 hover:text-white" />
+                      <ActionBtn onClick={() => processSubmission('Hint')} icon={<Lightbulb className="w-5 h-5"/>} label="Use Hint" color="bg-amber-500/10 text-amber-500 border-amber-500/20 hover:bg-amber-500 hover:text-white" />
+                      <button 
+                        onClick={handleSimulateSubmit}
+                        disabled={isSimulatingSubmit}
+                        className={cn(
+                          "surface-app rounded-xl border p-4 flex items-center justify-center gap-2 font-bold transition-all shadow-sm outline-none", 
+                          "bg-app-accent text-white border-app-accent hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
+                        )}>
+                        {isSimulatingSubmit ? (
+                          <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-white" />
+                        ) : (
+                          <>
+                            <Zap className="w-5 h-5"/>Submit Solution
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* RECENT TRANSFORMATION */}
+                  <AnimatePresence>
+                    {lastAction && (
+                      <motion.div 
+                        initial={{ opacity: 0, scale: 0.95 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        className="grid grid-cols-1 lg:grid-cols-2 gap-6"
+                      >
+                        <div className="surface-app rounded-2xl border-2 border-app-accent/30 p-6 space-y-6 shadow-2xl shadow-app-accent/10">
+                          <div className="flex items-center justify-between border-b border-app-border pb-4">
+                            <div className="text-xs font-bold text-app-accent uppercase tracking-widest">State Transformation</div>
+                            <div className="px-2 py-1 bg-app-accent text-white text-[10px] font-bold rounded uppercase">Active Step</div>
                           </div>
-                          <div className="flex items-center gap-3">
-                            <span className="text-emerald-500/50 text-[10px]">OUT</span>
-                            <span className="text-emerald-500/80">{JSON.stringify(test.output)}</span>
+                          
+                          <div className="flex items-center justify-between">
+                            <StateBox label="Before" attempts={lastAction.before.attempts} streak={lastAction.before.streak} type={lastAction.before.errorType} />
+                            <ChevronRight className="w-6 h-6 text-app-s opacity-20" />
+                            <StateBox 
+                              label="After" 
+                              attempts={lastAction.after.attempts} 
+                              streak={lastAction.after.streak} 
+                              type={lastAction.after.errorType} 
+                              prevAttempts={lastAction.before.attempts}
+                              prevStreak={lastAction.before.streak}
+                              highlight 
+                            />
+                          </div>
+                        </div>
+
+                        <div className="space-y-4">
+                          <div className="surface-app rounded-2xl border border-app-border p-6 space-y-4 bg-emerald-500/5 border-emerald-500/20">
+                            <div className="text-[10px] font-bold text-emerald-500 uppercase tracking-widest">Applied Intelligence</div>
+                            <div className="space-y-3">
+                              <div className="text-lg font-bold text-app-p">{lastAction.rule}</div>
+                              <div className="flex items-center gap-2 text-sm text-app-s">
+                                <Zap className="w-4 h-4 text-emerald-500" />
+                                {lastAction.decision}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+
+                  {/* SEQUENCE TIMELINE */}
+                  <div className="space-y-4">
+                    <h3 className="text-[11px] font-bold text-app-s uppercase tracking-[2px]">Sequence Timeline</h3>
+                    <div ref={timelineRef} className="flex gap-2 overflow-x-auto pb-4 scrollbar-hide scroll-smooth">
+                      {timeline.map((step, i) => (
+                        <div 
+                           key={i} 
+                           className={cn(
+                             "flex-none w-56 surface-app border rounded-xl p-4 space-y-3 opacity-90 hover:opacity-100 transition-all cursor-pointer group",
+                             step.action === 'Correct' ? 'border-emerald-500/20 bg-emerald-500/5' : 
+                             step.action === 'Wrong' ? 'border-red-500/20 bg-red-500/5' : 
+                             'border-amber-500/20 bg-amber-500/5'
+                           )}
+                           onClick={() => alert(`Reviewing Past Challenge:\n\n${step.text}`)}
+                        >
+                          <div className="flex justify-between items-center border-b border-app-border/50 pb-2">
+                            <span className="text-[10px] text-app-s font-mono">STEP {i+1}</span>
+                            <span className={cn(
+                              "text-[10px] font-bold uppercase px-2 py-0.5 rounded flex items-center gap-1 min-w-[70px] justify-center", 
+                              step.action === 'Correct' ? 'bg-emerald-500 text-white' : 
+                              step.action === 'Wrong' ? 'bg-red-500 text-white' : 
+                              'bg-amber-500 text-white'
+                            )}>
+                              {step.action === 'Correct' ? '✅' : '❌'} {step.action}
+                            </span>
+                          </div>
+                          <div className="text-sm font-bold truncate text-app-p">{step.errorType}</div>
+                          <div className="flex items-center gap-1.5 text-[11px] font-bold">
+                            {step.streak > 0 ? (
+                               <div className="flex items-center gap-1 text-orange-500 bg-orange-500/10 px-1.5 py-0.5 rounded">
+                                 <span>🔥</span> x{step.streak}
+                               </div>
+                            ) : (
+                               <div className="text-app-s flex items-center gap-1 px-1.5 py-0.5"><Trophy className="w-3 h-3 opacity-50" /> 0</div>
+                            )}
                           </div>
                         </div>
                       ))}
+                      {timeline.length === 0 && (
+                        <div className="w-full py-8 text-center surface-app border border-dashed border-app-border rounded-xl text-app-s italic text-sm">
+                          Initiate evaluation cycle to begin indexing dataset...
+                        </div>
+                      )}
                     </div>
                   </div>
                 </motion.div>
@@ -417,37 +570,73 @@ export default function App() {
 
         {/* Right Panel - Technical Metrics */}
         <aside className="w-[300px] border-l border-app-border flex flex-col hidden xl:flex bg-app-surface p-6 space-y-8 overflow-y-auto scrollbar-hide">
-          <div className="sidebar-title text-[11px] uppercase tracking-[1px] text-app-s mb-6 font-semibold">Real-time Metrics</div>
+          <div className="sidebar-title text-[11px] uppercase tracking-[1px] text-app-s mb-6 font-semibold">Engine State</div>
           
           <div className="space-y-4">
             <div className="bg-app-bg border border-app-border rounded-xl p-5 space-y-2 shadow-sm">
-              <div className="text-[10px] uppercase text-app-s font-bold tracking-wider">Concept Entropy</div>
-              <div className="text-2xl font-mono text-app-p">{progress ? (0.2 + (progress.attempts * 0.05)).toFixed(4) : '0.0000'}</div>
+              <div className="text-[10px] uppercase text-app-s font-bold tracking-wider">Calibration Index</div>
+              <div className="text-2xl font-mono text-app-p">{progress ? (progress.streak > 0 ? (progress.streak / progress.attempts).toFixed(4) : "0.0000") : '0.0000'}</div>
             </div>
             
-            <div className="bg-app-bg border border-app-border rounded-xl p-5 space-y-2 shadow-sm">
-              <div className="text-[10px] uppercase text-app-s font-bold tracking-wider">Historical Drift</div>
-              <div className="text-2xl font-mono text-white">{progress ? (progress.streak * 21.4).toFixed(1) : '0.0'}%</div>
+            <div className="bg-app-bg border border-app-border rounded-xl p-5 space-y-3 shadow-sm">
+              <div className="flex justify-between items-center">
+                <div className="text-[10px] uppercase text-app-s font-bold tracking-wider">Module Stability</div>
+                <div className="text-xs font-mono font-bold text-emerald-500">{progress ? Math.min(100, Math.round((progress.streak / 4) * 100)) : 0}%</div>
+              </div>
+              <div className="h-2 w-full bg-app-surface border border-app-border rounded-full overflow-hidden">
+                <motion.div 
+                  className="h-full bg-emerald-500 rounded-full"
+                  initial={{ width: 0 }}
+                  animate={{ width: `${progress ? Math.min(100, Math.round((progress.streak / 4) * 100)) : 0}%` }}
+                  transition={{ duration: 0.5, ease: "easeOut" }}
+                />
+              </div>
             </div>
           </div>
 
           <div className="sidebar-title text-[11px] uppercase tracking-[1px] text-app-s mb-4 font-semibold mt-4">Algorithm Rules</div>
           <div className="rule-list space-y-1">
-            <RuleItem label="Sequential Lock" value={progress?.mode === 'sequential' ? 'ENABLED' : 'DISABLED'} color={progress?.mode === 'sequential' ? 'text-app-accent' : 'text-emerald-500'} />
-            <RuleItem label="Mastery Floor" value="8 Attempts" />
-            <RuleItem label="Streak Requirement" value="4 Correct" />
-            <RuleItem label="Forced Variation" value="TRUE" />
-            <RuleItem label="Auto-Drifting" value={progress?.mode === 'random' ? 'TRUE' : 'FALSE'} />
+            <RuleItem 
+              label="Sequential Lock" 
+              value={progress?.mode === 'sequential' ? 'ENABLED' : 'DISABLED'} 
+              color={progress?.mode === 'sequential' ? 'text-app-accent font-bold' : 'text-emerald-500 font-bold'} 
+              tooltip="Engine ignores random picks; strictly follows errorTypeIndex"
+            />
+            <RuleItem 
+              label="Mastery Floor" 
+              value="8 Attempts" 
+              tooltip="Minimum practice before mastery check"
+            />
+            <RuleItem 
+              label="Streak Threshold" 
+              value="4 Consecutive" 
+              tooltip="Consecutive correct, first-time, no-hint answers needed"
+            />
+            <RuleItem 
+              label="Forced Variation" 
+              value={(progress?.forcedRetries || 0) > 0 ? 'ACTIVE' : 'IDLE'} 
+              color={(progress?.forcedRetries || 0) > 0 ? 'text-orange-500 font-bold' : 'text-app-s'} 
+              tooltip="Repeats error type after mistakes"
+            />
+            <RuleItem 
+              label="Auto-Drifting" 
+              value={progress?.mode === 'random' ? 'TRUE' : 'FALSE'} 
+              color={progress?.mode === 'random' ? 'text-amber-500 font-bold' : 'text-app-s'} 
+              tooltip="Randomizes error types after 8 attempts"
+            />
           </div>
 
           <div className="mt-auto pt-8">
-            <div className="bg-app-accent/10 border border-app-accent/20 rounded-2xl p-6 shadow-lg shadow-app-accent/5">
-              <div className="text-xs uppercase text-app-accent font-bold tracking-widest mb-2 flex items-center justify-between">
-                <span>Persistence</span>
-                <LayoutDashboard className="w-3.5 h-3.5" />
+            <div className="bg-app-accent/5 border border-app-accent/20 rounded-2xl p-6 shadow-lg shadow-app-accent/5 cursor-help" title="Unique questions practiced in this concept">
+              <div className="text-[10px] uppercase text-app-accent font-bold tracking-widest mb-3 flex items-center justify-between">
+                <span>Persistence Index</span>
+                <BrainCircuit className="w-4 h-4" />
               </div>
-              <div className="font-mono text-lg text-app-p leading-tight">
-                {progress?.answeredQuestionIds.length || 0} Nodes Indexed
+              <div className="flex items-baseline gap-2">
+                <span className="font-mono text-3xl font-bold text-app-p leading-none">
+                  {progress?.answeredQuestionIds?.length || 0}
+                </span>
+                <span className="text-xs text-app-s uppercase font-bold tracking-wider">Nodes</span>
               </div>
             </div>
           </div>
@@ -463,57 +652,122 @@ export default function App() {
          />
       </footer>
 
-function ConceptCard({ title, desc, id, onSelect, icon }: { title: string, desc: string, id: string, onSelect: (id: string) => void, icon: React.ReactNode }) {
+      {/* Floating Notifications */}
+      <AnimatePresence>
+        {streakResetWarning && (
+          <motion.div 
+            initial={{ opacity: 0, y: 50 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 50 }}
+            className="fixed bottom-8 right-8 bg-red-500 text-white px-6 py-3 rounded-xl shadow-2xl flex items-center gap-3 font-bold z-50 transition-all shadow-red-500/20"
+          >
+            <XCircle className="w-5 h-5" />
+            Logic Streak Reset: 0
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+function ActionBtn({ onClick, icon, label, color }: { onClick: () => void, icon: React.ReactNode, label: string, color: string }) {
   return (
     <button 
-      onClick={() => onSelect(id)}
-      className="surface-app p-8 rounded-3xl border border-app-border text-left hover:border-app-accent/50 transition-all hover:scale-[1.02] group relative overflow-hidden"
+      onClick={onClick}
+      className={cn(
+        "flex flex-col items-center justify-center p-4 rounded-xl border transition-all active:scale-95 gap-2 font-bold",
+        color
+      )}
     >
-      <div className="absolute top-0 right-0 p-6 opacity-0 group-hover:opacity-100 transition-opacity">
-        <ChevronRight className="w-6 h-6 text-app-accent" />
+      {icon}
+      <span className="text-xs uppercase tracking-wider">{label}</span>
+    </button>
+  );
+}
+
+function StateBox({ label, attempts, streak, prevAttempts, prevStreak, type, highlight = false }: { label: string, attempts: number, streak: number, prevAttempts?: number, prevStreak?: number, type: string, highlight?: boolean }) {
+  const attemptsIncreased = prevAttempts !== undefined && attempts > prevAttempts;
+  const streakIncreased = prevStreak !== undefined && streak > prevStreak;
+  const streakReset = prevStreak !== undefined && streak === 0 && prevStreak > 0;
+
+  return (
+    <div className="space-y-3">
+      <div className="text-[10px] text-app-s uppercase tracking-[2pt] font-bold">{label}</div>
+      <div className="space-y-1.5">
+        <div className="flex items-center gap-4">
+          <div className="space-y-0.5">
+            <div className="text-[10px] text-app-s uppercase font-bold">Attempts</div>
+            <div className={cn(
+               "text-xl font-mono select-none transition-colors duration-500", 
+               highlight ? "text-app-p" : "text-app-p",
+               attemptsIncreased && "text-amber-500"
+            )}>
+              {attempts}
+            </div>
+          </div>
+          <div className="space-y-0.5">
+            <div className="text-[10px] text-app-s uppercase font-bold">Streak</div>
+            <div className={cn(
+               "text-xl font-mono select-none transition-colors duration-500", 
+               highlight ? "text-app-p" : "text-app-p",
+               streakIncreased && "text-emerald-500 font-bold",
+               streakReset && "text-red-500 font-bold"
+            )}>
+              {streak}
+            </div>
+          </div>
+        </div>
+        <div className="pt-2 border-t border-app-border/50">
+          <div className="text-[10px] text-app-s uppercase font-bold mb-1">Error Cluster</div>
+          <div className="text-[11px] font-bold text-app-p truncate max-w-[120px]">{type}</div>
+        </div>
       </div>
-      <div className="w-12 h-12 bg-app-bg rounded-2xl flex items-center justify-center mb-6 group-hover:bg-app-accent/10 transition-colors">
+    </div>
+  );
+}
+
+function ConceptCard({ title, desc, id, onSelect, icon, isLocked, isMastered }: { title: string, desc: string, id: string, onSelect: (id: string) => void, icon: React.ReactNode, isLocked: boolean, isMastered: boolean }) {
+  return (
+    <button 
+      onClick={() => !isLocked && onSelect(id)}
+      className={cn(
+        "p-8 rounded-3xl border text-left relative overflow-hidden transition-all", 
+        isLocked 
+          ? "surface-app opacity-50 border-app-border cursor-not-allowed" 
+          : "surface-app hover:border-app-accent/50 hover:scale-[1.02] group border-app-border"
+      )}
+      title={isLocked ? "Master previous concept first" : ""}
+    >
+      {isMastered && (
+         <div className="absolute top-4 right-4 flex items-center gap-1 text-emerald-500 bg-emerald-500/10 px-2 py-1 rounded text-xs font-bold">
+           <CheckCircle2 className="w-4 h-4"/> Unlocked
+         </div>
+      )}
+      {isLocked && (
+         <div className="absolute top-4 right-4 flex items-center gap-1 text-app-s bg-black/20 px-2 py-1 rounded text-xs font-bold">
+           <Lock className="w-4 h-4"/> Locked
+         </div>
+      )}
+      {!isLocked && !isMastered && (
+         <div className="absolute top-4 right-4 p-2 opacity-0 group-hover:opacity-100 transition-opacity">
+           <ChevronRight className="w-6 h-6 text-app-accent" />
+         </div>
+      )}
+      
+      <div className={cn("w-12 h-12 rounded-2xl flex items-center justify-center mb-6 transition-colors", isLocked ? "bg-black/20" : "bg-app-bg group-hover:bg-app-accent/10")}>
         {icon}
       </div>
-      <h3 className="text-xl font-bold mb-2 group-hover:text-app-accent transition-colors">{title}</h3>
+      <h3 className={cn("text-xl font-bold mb-2 transition-colors", !isLocked && "group-hover:text-app-accent")}>{title}</h3>
       <p className="text-app-s text-sm leading-relaxed">{desc}</p>
     </button>
   );
 }
 
-function RuleItem({ label, value, color = 'text-app-s' }: { label: string, value: string, color?: string }) {
+function RuleItem({ label, value, color = 'text-app-s', tooltip }: { label: string, value: string, color?: string, tooltip?: string }) {
   return (
-    <div className="flex justify-between items-center py-2.5 border-b border-app-border last:border-0 text-xs">
-      <span className="text-app-s font-medium">{label}</span>
+    <div className="flex justify-between items-center py-2.5 border-b border-app-border last:border-0 text-xs group" title={tooltip}>
+      <span className={cn("font-medium text-app-s", tooltip ? "border-b border-dashed border-app-s/50 cursor-help" : "")}>{label}</span>
       <span className={cn("font-mono font-bold", color)}>{value}</span>
-    </div>
-  );
-}
-
-function ProgressStat({ label, value, target, icon, highlight = false }: { label: string, value: number, target: number, icon: React.ReactNode, highlight?: boolean }) {
-  const percentage = Math.min((value / target) * 100, 100);
-  
-  return (
-    <div className="space-y-2">
-      <div className="flex justify-between items-center text-xs font-medium">
-        <div className="flex items-center gap-2 text-app-s">
-          {icon}
-          {label}
-        </div>
-        <span className={cn(highlight && value >= target ? "text-emerald-400" : "text-app-p")}>
-          {value} / {target}
-        </span>
-      </div>
-      <div className="h-1.5 bg-app-bg rounded-full overflow-hidden shrink-0 border border-app-border/30">
-        <motion.div 
-          initial={{ width: 0 }}
-          animate={{ width: `${percentage}%` }}
-          className={cn(
-            "h-full rounded-full",
-            highlight ? (value >= target ? "bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.3)]" : "bg-app-accent") : "bg-app-border"
-          )}
-        />
-      </div>
     </div>
   );
 }

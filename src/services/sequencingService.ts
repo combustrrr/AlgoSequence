@@ -46,11 +46,40 @@ export interface UserProgress {
   isMastered: boolean;
   mode: 'sequential' | 'random';
   currentErrorTypeIndex: number;
-  lastQuestionId: string | null;
-  answeredQuestionIds: string[];
+  lastErrorTypeIndex: number | null;
+  forcedRetries: number;
+  answeredQuestionIds: string[]; // acts as seenQuestionIds mapped to user class
+  recentQuestionIds: string[];
+}
+
+function pickRandomExcluding(max: number, exclude: number | null): number {
+  if (max <= 1) return 0;
+  let idx;
+  do {
+    idx = Math.floor(Math.random() * max);
+  } while (idx === exclude);
+  return idx;
 }
 
 export const sequencingService = {
+  async getAllProgress(userId: string): Promise<UserProgress[]> {
+    const q = query(
+      collection(db, 'userProgress'),
+      where('userId', '==', userId)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map(docData => {
+      const data = docData.data();
+      return { 
+        id: docData.id, 
+        ...data,
+        forcedRetries: data.forcedRetries || 0,
+        recentQuestionIds: data.recentQuestionIds || [],
+        lastErrorTypeIndex: data.lastErrorTypeIndex ?? null
+      } as UserProgress;
+    });
+  },
+
   async getUserProgress(userId: string, conceptId: string): Promise<UserProgress> {
     const q = query(
       collection(db, 'userProgress'),
@@ -68,65 +97,73 @@ export const sequencingService = {
         isMastered: false,
         mode: 'sequential',
         currentErrorTypeIndex: 0,
-        lastQuestionId: null,
-        answeredQuestionIds: []
+        lastErrorTypeIndex: null,
+        forcedRetries: 0,
+        answeredQuestionIds: [],
+        recentQuestionIds: []
       };
       const docRef = await addDoc(collection(db, 'userProgress'), newProgress);
       return { id: docRef.id, ...newProgress };
     }
     const docData = snap.docs[0];
-    return { id: docData.id, ...docData.data() } as UserProgress;
+    const data = docData.data();
+    return { 
+      id: docData.id, 
+      ...data,
+      forcedRetries: data.forcedRetries || 0,
+      recentQuestionIds: data.recentQuestionIds || [],
+      lastErrorTypeIndex: data.lastErrorTypeIndex ?? null
+    } as UserProgress;
   },
 
   async getNextQuestion(userId: string, conceptId: string): Promise<Question | null> {
     const progress = await this.getUserProgress(userId, conceptId);
     
-    // Algorithm logic
-    let targetErrorType = ERROR_TYPES[progress.currentErrorTypeIndex];
+    const bankQuery = query(collection(db, 'questions'), where('concept', '==', conceptId));
+    const snap = await getDocs(bankQuery);
+    if (snap.empty) return null;
+    let bank = snap.docs.map(d => ({id: d.id, ...d.data() as any} as Question));
+
+    let targetErrorTypeIndex = progress.mode === 'random' 
+        ? pickRandomExcluding(ERROR_TYPES.length, progress.lastErrorTypeIndex)
+        : progress.currentErrorTypeIndex;
     
-    let questionsQuery;
+    // Safety check for sequential mode looking for empty pools
     if (progress.mode === 'sequential') {
-      // Find a question in current error type that hasn't been answered correctly yet (or just hasn't been answered?)
-      // The rules say "forced re-solve": if last was wrong, stay in same type.
-      questionsQuery = query(
-        collection(db, 'questions'),
-        where('concept', '==', conceptId),
-        where('errorType', '==', targetErrorType)
-      );
-    } else {
-      // Random mode: avoid last error type if possible
-      questionsQuery = query(
-        collection(db, 'questions'),
-        where('concept', '==', conceptId)
-      );
+      let foundAvailable = false;
+      for(let i=0; i<ERROR_TYPES.length; i++) {
+         let checkType = ERROR_TYPES[(progress.currentErrorTypeIndex + i) % ERROR_TYPES.length];
+         if (bank.filter(q => q.errorType === checkType && !progress.answeredQuestionIds.includes(q.id)).length > 0) {
+            targetErrorTypeIndex = (progress.currentErrorTypeIndex + i) % ERROR_TYPES.length;
+            foundAvailable = true;
+            break;
+         }
+      }
+      // If nothing found normally, it will fallback below
     }
 
-    const snap = await getDocs(questionsQuery);
-    let questions = snap.docs.map(d => ({ id: d.id, ...d.data() as any } as Question));
+    let targetErrorType = ERROR_TYPES[targetErrorTypeIndex];
+    let pool = bank.filter(q => q.errorType === targetErrorType);
     
-    // Exclude last question if possible
-    let filtered = questions.filter(q => q.id !== progress.lastQuestionId);
-    if (filtered.length === 0) filtered = questions; // If no others, allow same (though bank should be bigger)
+    // Filter out seen & recent
+    let available = pool.filter(q => !progress.answeredQuestionIds.includes(q.id) && !progress.recentQuestionIds.includes(q.id));
 
-    // Further exclude answered questions if in sequential mode and trying to find a "unique" one for attempt counting?
-    // Actually, "Only new unique questions increase attempt count."
-    // Let's pick a question.
-    
-    if (progress.mode === 'random') {
-      const unused = filtered.filter(q => !progress.answeredQuestionIds.includes(q.id));
-      if (unused.length > 0) {
-        return unused[Math.floor(Math.random() * unused.length)];
-      }
-      return filtered[Math.floor(Math.random() * filtered.length)];
-    } else {
-      // Sequential: try to find an unused one in this error type
-      const unusedInType = filtered.filter(q => !progress.answeredQuestionIds.includes(q.id));
-      if (unusedInType.length > 0) {
-        return unusedInType[0]; // Take the first available
-      }
-      // If all used in this type, pick any in this type that wasn't the very last
-      return filtered[0];
+    // Handle pool exhaustion: Reset recent exclusion first
+    if (available.length === 0) {
+      available = pool.filter(q => !progress.answeredQuestionIds.includes(q.id));
     }
+
+    // Handle complete error type exhaustion: Global fallback to any unseen
+    if (available.length === 0) {
+      available = bank.filter(q => !progress.answeredQuestionIds.includes(q.id));
+    }
+
+    // Extreme fallback: Serve anything if everything is seen
+    if (available.length === 0) {
+      available = bank;
+    }
+
+    return available[Math.floor(Math.random() * available.length)];
   },
 
   async submitAnswer(
@@ -140,42 +177,79 @@ export const sequencingService = {
     const snap = await getDoc(progressDoc);
     const progress = snap.data() as UserProgress;
 
-    let { attempts, streak, mode, currentErrorTypeIndex, isMastered, answeredQuestionIds } = progress;
+    const isFirstTime = !(progress.answeredQuestionIds || []).includes(question.id);
+    const breaksStreak = !isCorrect || usedHint;
+    const qErrorTypeIndex = ERROR_TYPES.indexOf(question.errorType);
 
-    // 1. Attempt Counting: "Only new unique questions increase attempt count."
-    const isNewQuestion = !answeredQuestionIds.includes(question.id);
-    if (isNewQuestion) {
-      attempts += 1;
-      answeredQuestionIds.push(question.id);
-    }
+    let { attempts, streak, mode, currentErrorTypeIndex, lastErrorTypeIndex, forcedRetries, answeredQuestionIds, recentQuestionIds, isMastered } = progress;
+    
+    answeredQuestionIds = answeredQuestionIds || [];
+    recentQuestionIds = recentQuestionIds || [];
+    forcedRetries = forcedRetries || 0;
+    lastErrorTypeIndex = lastErrorTypeIndex ?? null;
 
-    // 2. Streak Requirement: "Must be correct, must be first time seeing, no hints used."
-    const isValidStreak = isCorrect && isNewQuestion && !usedHint;
-    if (isValidStreak) {
-      streak += 1;
-    } else {
+    let rule = "";
+    let decision = "";
+
+    const CONFIG = { minAttempts: 8, requiredStreak: 4, maxForcedRetries: 2, exclusionLimit: 3 };
+
+    if (breaksStreak) {
       streak = 0;
-    }
+      lastErrorTypeIndex = qErrorTypeIndex;
 
-    // 3. Sequential Progress / Mode Switching
-    if (mode === 'sequential') {
-      if (isCorrect && !usedHint) {
-        // Move to next error type
-        currentErrorTypeIndex = (currentErrorTypeIndex + 1) % ERROR_TYPES.length;
-      } else {
-        // Stay in same error type (Forced Re-solve)
-        // No change to currentErrorTypeIndex
+      if (isFirstTime) {
+         attempts++;
+         // Not adding to answeredQuestionIds here so it can be retried eventually
       }
-    }
 
-    // 4. Random Mode Trigger: "If attempts >= 8 but streak < 4"
-    if (mode === 'sequential' && attempts >= 8 && streak < 4) {
-      mode = 'random';
-    }
+      if (mode === 'sequential') {
+         forcedRetries = Math.min(forcedRetries + 1, CONFIG.maxForcedRetries);
+         rule = usedHint ? "Hint Used → Penalize Streak + Strict Re-solve" : "Incorrect Answer → Strict Re-solve";
+         decision = `Strict routing locked on: ${ERROR_TYPES[currentErrorTypeIndex].replace(/^\\([^\\)]+\\)\\s/, '')}`;
+      } else {
+         if (forcedRetries < CONFIG.maxForcedRetries) {
+            forcedRetries++;
+            rule = usedHint ? "Hint Used → Penalize Streak + Soft Re-solve" : "Incorrect Answer → Forced Re-solve";
+            decision = `Forced retry #${forcedRetries} on same type: ${ERROR_TYPES[qErrorTypeIndex].replace(/^\\([^\\)]+\\)\\s/, '')}`;
+         } else {
+            forcedRetries = 0;
+            rule = "Max Retries Reached → Escape Deadlock";
+            decision = "Advancing strictly to new random type";
+         }
+      }
+    } else {
+      // ✅ Correct, No Hint
+      if (isFirstTime) {
+         attempts++;
+         streak++;
+         answeredQuestionIds.push(question.id);
+         recentQuestionIds.push(question.id);
+         if (recentQuestionIds.length > CONFIG.exclusionLimit) recentQuestionIds.shift();
+         forcedRetries = 0;
+         
+         if (mode === 'sequential') {
+             currentErrorTypeIndex = (currentErrorTypeIndex + 1) % ERROR_TYPES.length;
+         }
 
-    // 5. Concept Mastery: "Attempts >= 8 and Streak >= 4"
-    if (attempts >= 8 && streak >= 4) {
-      isMastered = true;
+         if (attempts >= CONFIG.minAttempts && streak >= CONFIG.requiredStreak) {
+             rule = "Gate Passed + Streak Sufficient → Mastery Unlocked";
+             decision = "Logic Sequence Complete";
+             isMastered = true;
+         } else if (attempts >= CONFIG.minAttempts && streak < CONFIG.requiredStreak) {
+             mode = 'random';
+             rule = "Gate Passed but Low Streak → Mode Drift";
+             decision = "Sequential Lock Released → Moving to Random Mode";
+         } else {
+             rule = "Correct Answer → Advance Sequence";
+             decision = mode === 'sequential' 
+               ? `Advancing logic queue to: ${ERROR_TYPES[currentErrorTypeIndex].replace(/^\\([^\\)]+\\)\\s/, '')}`
+               : "Module node successfully indexed";
+         }
+      } else {
+         rule = "Repeated Mastery Try → Score Frozen";
+         decision = "Verifying external resilience";
+         forcedRetries = 0;
+      }
     }
 
     // Update DB
@@ -184,12 +258,14 @@ export const sequencingService = {
       streak,
       mode,
       currentErrorTypeIndex,
+      lastErrorTypeIndex,
+      forcedRetries,
       isMastered,
       answeredQuestionIds,
-      lastQuestionId: question.id
+      recentQuestionIds
     });
 
-    // Record submission
+    // Record submission externally
     await addDoc(collection(db, 'submissions'), {
       userId,
       questionId: question.id,
@@ -199,6 +275,14 @@ export const sequencingService = {
       timestamp: serverTimestamp()
     });
 
-    return { attempts, streak, isMastered, mode };
+    return { 
+      attempts, 
+      streak, 
+      isMastered, 
+      mode, 
+      currentErrorTypeIndex,
+      rule,
+      decision 
+    };
   }
 };
