@@ -14,16 +14,16 @@ import {
 import { db, auth } from '../firebase.ts';
 
 export const ERROR_TYPES = [
-  '(A) Syntax',
-  '(B) Conceptual',
-  '(C) Input',
-  '(D) Variable',
-  '(E) Array/String',
-  '(F) Condition',
+  'Syntax',
+  '(J) Conceptual',
+  '(A) Input',
+  '(C) Variable',
+  '(H) Array/String',
+  '(E) Condition',
   '(G) Loop',
-  '(H) Computation',
-  '(I) Branching',
-  '(J) Output'
+  '(D) Computation',
+  '(F) Branching',
+  '(B) Output'
 ];
 
 export interface Question {
@@ -162,6 +162,20 @@ export const sequencingService = {
         ? pickRandomExcluding(ERROR_TYPES.length, progress.lastErrorTypeIndex)
         : progress.currentErrorTypeIndex;
     
+    // Safety check for sequential mode looking for empty pools
+    if (progress.mode === 'sequential') {
+      let foundAvailable = false;
+      for(let i=0; i<ERROR_TYPES.length; i++) {
+         let checkType = ERROR_TYPES[(progress.currentErrorTypeIndex + i) % ERROR_TYPES.length];
+         if (bank.filter(q => q.errorType === checkType && !progress.answeredQuestionIds.includes(q.id)).length > 0) {
+            targetErrorTypeIndex = (progress.currentErrorTypeIndex + i) % ERROR_TYPES.length;
+            foundAvailable = true;
+            break;
+         }
+      }
+      // If nothing found normally, it will fallback below
+    }
+
     let targetErrorType = ERROR_TYPES[targetErrorTypeIndex];
     let pool = bank.filter(q => q.errorType === targetErrorType);
     
@@ -198,7 +212,6 @@ export const sequencingService = {
     const progress = snap.data() as UserProgress;
 
     const isFirstTime = !(progress.answeredQuestionIds || []).includes(question.id);
-    const isRetry = (progress.forcedRetries || 0) > 0;
     const goldenYes = isCorrect && !usedHint && isFirstTime;
     const qErrorTypeIndex = ERROR_TYPES.indexOf(question.errorType);
 
@@ -223,7 +236,7 @@ export const sequencingService = {
     if (goldenYes) {
       // ✅ [YES] Path
       streak++;
-      if (isFirstTime && !isRetry) attempts++;
+      if (isFirstTime) attempts++;
       forcedRetries = 0;
       
       if (mode === 'sequential') {
@@ -237,7 +250,8 @@ export const sequencingService = {
     } else {
       // ❌ [NO] Path
       streak = 0;
-      if (isFirstTime && !isRetry) attempts++;
+      lastErrorTypeIndex = qErrorTypeIndex;
+      if (isFirstTime) attempts++;
       
       if (forcedRetries < CONFIG.maxForcedRetries) {
          forcedRetries++;
@@ -258,9 +272,6 @@ export const sequencingService = {
          }
       }
     }
-    
-    // Always assign lastErrorTypeIndex to the current question so Random Mode doesn't repeat it
-    lastErrorTypeIndex = qErrorTypeIndex;
 
     // Check: Attempts >= 8?
     if (attempts >= CONFIG.minAttempts) {

@@ -8,6 +8,7 @@ import {
 } from 'firebase/auth';
 import { auth, db } from './firebase';
 import { sequencingService, Question, UserProgress, ERROR_TYPES } from './services/sequencingService';
+import { aiHintService } from './services/aiHintService';
 import { cn } from './lib/utils';
 import { 
   Trophy, 
@@ -47,6 +48,10 @@ export default function App() {
   const [masteryCelebration, setMasteryCelebration] = useState(false);
   const [streakResetWarning, setStreakResetWarning] = useState(false);
   const [fetchingQuestion, setFetchingQuestion] = useState(false);
+  const [fetchingHint, setFetchingHint] = useState(false);
+  const [aiHint, setAiHint] = useState<string | null>(null);
+  const [debugInfo, setDebugInfo] = useState<{ systemPrompt: string; userMessage: string; error?: string } | null>(null);
+  const [showDebug, setShowDebug] = useState(false);
   const [lastAction, setLastAction] = useState<{
     action: 'Correct' | 'Wrong' | 'Hint';
     before: { attempts: number; streak: number; errorType: string; mode: string };
@@ -152,8 +157,7 @@ export default function App() {
   const processSubmission = async (actionType: 'Correct' | 'Wrong' | 'Hint') => {
     if (!user || !progress || !question) return;
 
-    const isRetry = (progress.forcedRetries || 0) > 0;
-    const isNew = progress.forcedRetries === 0;
+    const isFirstTime = !(progress.answeredQuestionIds || []).includes(question.id);
 
     const beforeState = {
       attempts: progress.attempts,
@@ -165,9 +169,30 @@ export default function App() {
     const isCorrect = actionType === 'Correct';
     const usedHint = actionType === 'Hint';
 
-    if (actionType === 'Correct') setActionToast({ type: 'correct', message: '✅ Correct' });
-    else if (actionType === 'Wrong') setActionToast({ type: 'wrong', message: '❌ Try again' });
-    else if (actionType === 'Hint') setActionToast({ type: 'hint', message: '💡 Hint used' });
+    if (actionType === 'Correct') {
+      setActionToast({ type: 'correct', message: '✅ Correct' });
+    } else if (actionType === 'Wrong') {
+      setActionToast({ type: 'wrong', message: '❌ Try again' });
+    } else if (actionType === 'Hint') {
+      setActionToast({ type: 'hint', message: '💡 AI Guide analyzing...' });
+      setFetchingHint(true);
+      try {
+        // Since we don't have a real editor, we pass a description of the buggy approach (trapDesc) 
+        // and the target error type to the AI. The AI will treat this as the source of the bug.
+        const res = await aiHintService.getHint(
+          question.problemText, 
+          `# Draft containing: ${question.errorType}\n# Issue: ${question.trapDesc}\n${question.solutionCode}`, 
+          "", 
+          ""
+        );
+        setAiHint(res.hint);
+        setDebugInfo(res.debugInfo);
+      } catch (e) {
+        console.error("Hint error", e);
+      } finally {
+        setFetchingHint(false);
+      }
+    }
 
     setTimeout(() => setActionToast(null), 3000);
 
@@ -206,15 +231,13 @@ export default function App() {
          errorType: displayErrorType, 
          streak: afterState.streak, 
          text: question.problemText,
-         isNew: isNew,
+         isNew: isFirstTime,
          modeUsed: beforeState.mode,
          attempts: afterState.attempts
       }
     ]);
 
-    const newlyMastered = (result.attempts >= 8 && result.streak >= 4) && !(progress.attempts >= 8 && progress.streak >= 4);
-
-    if (newlyMastered) {
+    if (result.isMastered && !progress.isMastered) {
       setMasteryCelebration(true);
       setProgress(result); // Visually pop streak/attempts stats to target before blocking next
       setTimeout(() => {
@@ -338,6 +361,104 @@ export default function App() {
 
       {masteryCelebration && <Confetti recycle={false} onConfettiComplete={() => setMasteryCelebration(false)} />}
       
+      {/* AI Hint Modal */}
+      <AnimatePresence>
+        {aiHint && (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center p-6 sm:p-12">
+            <motion.div 
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="absolute inset-0 bg-black/80 backdrop-blur-sm"
+              onClick={() => setAiHint(null)}
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.9, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.9, y: 20 }}
+              className="w-full max-w-2xl bg-app-surface border border-app-accent/30 rounded-3xl shadow-2xl relative z-10 overflow-hidden"
+            >
+              <div className="p-1 bg-app-accent">
+                <div className="flex items-center justify-between px-6 py-3">
+                  <div className="flex items-center gap-2">
+                    <BrainCircuit className="w-5 h-5 text-white" />
+                    <span className="text-white font-bold text-xs uppercase tracking-widest">AI Logic Guide</span>
+                  </div>
+                  <button 
+                    onClick={() => setAiHint(null)}
+                    className="p-1 hover:bg-white/20 rounded-lg text-white transition-colors"
+                  >
+                    <XCircle className="w-5 h-5" />
+                  </button>
+                </div>
+              </div>
+              <div className="p-8 space-y-6">
+                <div className="flex items-start gap-4">
+                  <div className="p-3 bg-amber-500/10 rounded-2xl ring-1 ring-amber-500/20">
+                    <Lightbulb className="w-8 h-8 text-amber-500" />
+                  </div>
+                  <div className="space-y-1">
+                    <h3 className="text-xl font-bold text-app-p tracking-tight">Technical Analysis</h3>
+                    <p className="text-app-s text-sm">Reviewing your current logic sequence...</p>
+                  </div>
+                </div>
+
+                <div className="bg-app-bg/50 border border-app-border rounded-2xl p-6 relative overflow-hidden group min-h-[150px]">
+                   <div className="absolute top-0 left-0 w-1 h-full bg-amber-500/50" />
+                   <div className="text-lg leading-relaxed text-app-p whitespace-pre-wrap font-medium">
+                     {aiHint}
+                   </div>
+                </div>
+
+                <div className="flex justify-end gap-3 pt-4 border-t border-app-border">
+                  <button 
+                    onClick={() => setShowDebug(!showDebug)}
+                    className="mr-auto px-4 py-2 text-xs font-bold text-app-s hover:text-app-p transition-colors"
+                  >
+                    {showDebug ? "Hide System Context" : "View System Context"}
+                  </button>
+                  <button 
+                    onClick={() => {
+                      setAiHint(null);
+                      setShowDebug(false);
+                    }}
+                    className="px-6 py-3 bg-app-accent text-white font-bold rounded-xl hover:bg-app-accent/90 transition-all flex items-center gap-2"
+                  >
+                    Got it, thanks!
+                  </button>
+                </div>
+
+                {showDebug && debugInfo && (
+                  <motion.div 
+                    initial={{ opacity: 0, height: 0 }}
+                    animate={{ opacity: 1, height: 'auto' }}
+                    className="pt-6 space-y-4 border-t border-app-border/50"
+                  >
+                    <div className="space-y-2">
+                       <h4 className="text-[10px] font-bold text-app-s uppercase tracking-widest">System Instruction (Persona)</h4>
+                       <pre className="text-[10px] bg-black/20 p-3 rounded-lg overflow-x-auto whitespace-pre-wrap text-app-s h-32 scrollbar-hide">
+                         {debugInfo.systemPrompt}
+                       </pre>
+                    </div>
+                    <div className="space-y-2">
+                       <h4 className="text-[10px] font-bold text-app-s uppercase tracking-widest">User Message (Context)</h4>
+                       <pre className="text-[10px] bg-black/20 p-3 rounded-lg overflow-x-auto whitespace-pre-wrap text-app-s h-32 scrollbar-hide">
+                         {debugInfo.userMessage}
+                       </pre>
+                    </div>
+                    {debugInfo.error && (
+                      <div className="p-3 bg-red-500/10 border border-red-500/20 rounded-lg text-red-400 text-[10px] font-mono">
+                        DEBUG_ERROR: {debugInfo.error}
+                      </div>
+                    )}
+                  </motion.div>
+                )}
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
       {/* Universal Header */}
       <header className="h-16 border-b border-app-border flex items-center justify-between px-6 bg-app-surface shrink-0">
         <div className="flex items-center gap-3">
@@ -480,9 +601,15 @@ export default function App() {
                   <div className="space-y-4">
                     <h3 className="text-[11px] font-bold text-app-s uppercase tracking-[2px]">Select Engine Action</h3>
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                      <ActionBtn onClick={() => processSubmission('Correct')} icon={<CheckCircle2 className="w-5 h-5"/>} label="Correct" color="bg-emerald-500/10 text-emerald-500 border-emerald-500/20 hover:bg-emerald-500 hover:text-white" disabled={masteryCelebration} />
-                      <ActionBtn onClick={() => processSubmission('Wrong')} icon={<XCircle className="w-5 h-5"/>} label="Wrong" color="bg-red-500/10 text-red-500 border-red-500/20 hover:bg-red-500 hover:text-white" disabled={masteryCelebration} />
-                      <ActionBtn onClick={() => processSubmission('Hint')} icon={<Lightbulb className="w-5 h-5"/>} label="Use Hint" color="bg-amber-500/10 text-amber-500 border-amber-500/20 hover:bg-amber-500 hover:text-white" disabled={masteryCelebration} />
+                      <ActionBtn onClick={() => processSubmission('Correct')} icon={<CheckCircle2 className="w-5 h-5"/>} label="Correct" color="bg-emerald-500/10 text-emerald-500 border-emerald-500/20 hover:bg-emerald-500 hover:text-white" />
+                      <ActionBtn onClick={() => processSubmission('Wrong')} icon={<XCircle className="w-5 h-5"/>} label="Wrong" color="bg-red-500/10 text-red-500 border-red-500/20 hover:bg-red-500 hover:text-white" />
+                      <ActionBtn 
+                        disabled={fetchingHint}
+                        onClick={() => processSubmission('Hint')} 
+                        icon={fetchingHint ? <div className="w-5 h-5 animate-spin rounded-full border-2 border-amber-500 border-t-transparent" /> : <Lightbulb className="w-5 h-5"/>} 
+                        label={fetchingHint ? "Analyzing..." : "Use Hint"} 
+                        color="bg-amber-500/10 text-amber-500 border-amber-500/20 hover:bg-amber-500 hover:text-white disabled:opacity-50" 
+                      />
                     </div>
                   </div>
 
@@ -724,13 +851,13 @@ export default function App() {
   );
 }
 
-function ActionBtn({ onClick, icon, label, color, disabled }: { onClick: () => void, icon: React.ReactNode, label: string, color: string, disabled?: boolean }) {
+function ActionBtn({ onClick, icon, label, color, disabled = false }: { onClick: () => void, icon: React.ReactNode, label: string, color: string, disabled?: boolean }) {
   return (
     <button 
       onClick={onClick}
       disabled={disabled}
       className={cn(
-        "flex flex-col items-center justify-center p-4 rounded-xl border transition-all active:scale-95 gap-2 font-bold disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100",
+        "flex flex-col items-center justify-center p-4 rounded-xl border transition-all active:scale-95 gap-2 font-bold",
         color
       )}
     >

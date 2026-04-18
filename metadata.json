@@ -1,6 +1,6 @@
 {
-  "name": "AlgoLearn: Smart Question Sequencer",
-  "description": "An intelligent learning platform that sequences programming questions based on an advanced error-type prioritization algorithm, tracking user mastery and streaks.",
+  "name": "AlgoLearn: AI-Powered Logic Sequencer",
+  "description": "An intelligent learning platform that sequences programming questions based on an advanced error-type prioritization algorithm, featuring an AI Logic Guide that provide context-aware hints for debugging.",
   "requestFramePermissions": [],
   "majorCapabilities": []
 }

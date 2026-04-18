@@ -1,18 +1,12 @@
 import { collection, doc, setDoc, getDocs } from 'firebase/firestore';
 import { db } from './firebase.ts';
 
-const csvData = `C1_SYNTAX_001,Concept 1: Conditionals [If-else],(A) Syntax,C1_SYNTAX,Syntax error placeholder.,"Write a syntax test.","[]",""
-C1_CONCEPTUAL_001,Concept 1: Conditionals [If-else],(B) Conceptual,C1_CONCEPTUAL,Conceptual error placeholder.,"Write a conceptual test.","[]",""
-C1_INPUT_001,Concept 1: Conditionals [If-else],(C) Input,C1_INPUT,Input error placeholder.,"Write an input test.","[]",""
-C1_VARIABLE_001,Concept 1: Conditionals [If-else],(D) Variable,C1_VARIABLE,Variable error placeholder.,"Write a variable test.","[]",""
-C1_ARRAYSTRING_001,Concept 1: Conditionals [If-else],(E) Array/String,C1_ARRAYSTRING,Array error placeholder.,"Write an array test.","[]",""
-C1_CONDITION_OP_001,Concept 1: Conditionals [If-else],(F) Condition,C1_CONDITION_OP,Students often confuse even/odd logic by using division instead of the modulo operator (%) to check remainders.,"Given an integer, return True if it is even, else return False.","[{""input"": 10, ""output"": true, ""hidden"": false}, {""input"": 7, ""output"": false, ""hidden"": false}, {""input"": 0, ""output"": true, ""hidden"": true}, {""input"": 1, ""output"": false, ""hidden"": true}, {""input"": -1, ""output"": false, ""hidden"": true}]","def solve(n):
+const csvData = `C1_CONDITION_OP_001,Concept 1: Conditionals [If-else],(E) Condition,C1_CONDITION_OP,Students often confuse even/odd logic by using division instead of the modulo operator (%) to check remainders.,"Given an integer, return True if it is even, else return False.","[{""input"": 10, ""output"": true, ""hidden"": false}, {""input"": 7, ""output"": false, ""hidden"": false}, {""input"": 0, ""output"": true, ""hidden"": true}, {""input"": 1, ""output"": false, ""hidden"": true}, {""input"": -1, ""output"": false, ""hidden"": true}]","def solve(n):
     if n % 2 == 0:
         return True
     else:
         return False"
-C1_LOOP_001,Concept 1: Conditionals [If-else],(G) Loop,C1_LOOP,Loop error placeholder.,"Write a loop test.","[]",""
-C1_COMPUTATION_FORMULA_001,Concept 1: Conditionals [If-else],(H) Computation,C1_COMPUTATION_FORMULA,The order of conditional branches matters; students often check for fizz or buzz before checking the combined fizzbuzz condition.,"Given a number n, return 'fizz' if divisible by 3, 'buzz' if divisible by 5, 'fizzbuzz' if divisible by both, and the number itself otherwise.","[{""input"": 15, ""output"": ""fizzbuzz"", ""hidden"": false}, {""input"": 10, ""output"": ""buzz"", ""hidden"": false}, {""input"": 30, ""output"": ""fizzbuzz"", ""hidden"": true}, {""input"": 7, ""output"": 7, ""hidden"": true}, {""input"": 0, ""output"": ""fizzbuzz"", ""hidden"": true}]","def solve(n):
+C1_COMPUTATION_FORMULA_001,Concept 1: Conditionals [If-else],(D) Computation,C1_COMPUTATION_FORMULA,The order of conditional branches matters; students often check for fizz or buzz before checking the combined fizzbuzz condition.,"Given a number n, return 'fizz' if divisible by 3, 'buzz' if divisible by 5, 'fizzbuzz' if divisible by both, and the number itself otherwise.","[{""input"": 15, ""output"": ""fizzbuzz"", ""hidden"": false}, {""input"": 10, ""output"": ""buzz"", ""hidden"": false}, {""input"": 30, ""output"": ""fizzbuzz"", ""hidden"": true}, {""input"": 7, ""output"": 7, ""hidden"": true}, {""input"": 0, ""output"": ""fizzbuzz"", ""hidden"": true}]","def solve(n):
     if n % 3 == 0 and n % 5 == 0:
         return ""fizzbuzz""
     elif n % 3 == 0:
@@ -21,9 +15,7 @@ C1_COMPUTATION_FORMULA_001,Concept 1: Conditionals [If-else],(H) Computation,C1_
         return ""buzz""
     else:
         return n"
-C1_BRANCHING_001,Concept 1: Conditionals [If-else],(I) Branching,C1_BRANCHING,Branching error placeholder.,"Write a branching test.","[]",""
-C1_OUTPUT_001,Concept 1: Conditionals [If-else],(J) Output,C1_OUTPUT,Output error placeholder.,"Write an output test.","[]",""
-C1_CONDITION_BOUND_001,Concept 1: Conditionals [If-else],(F) Condition,C1_CONDITION_BOUND,Incorrect use of multiple if statements instead of if-elif can lead to multiple grades being assigned to a single score.,"Given a temperature in Celsius, convert it to Fahrenheit using the formula F = (C * 1.8) + 32. If the temperature is above 90°F, return True otherwise, return False.","[{""input"": 90, ""output"": ""A"", ""hidden"": false}, {""input"": 85, ""output"": ""B"", ""hidden"": false}, {""input"": 50, ""output"": ""F"", ""hidden"": true}, {""input"": 0, ""output"": ""F"", ""hidden"": true}, {""input"": 1, ""output"": ""F"", ""hidden"": true}]","def solve(score):
+C1_CONDITION_BOUND_001,Concept 1: Conditionals [If-else],(E) Condition,C1_CONDITION_BOUND,Incorrect use of multiple if statements instead of if-elif can lead to multiple grades being assigned to a single score.,"Given a temperature in Celsius, convert it to Fahrenheit using the formula F = (C * 1.8) + 32. If the temperature is above 90°F, return True otherwise, return False.","[{""input"": 90, ""output"": ""A"", ""hidden"": false}, {""input"": 85, ""output"": ""B"", ""hidden"": false}, {""input"": 50, ""output"": ""F"", ""hidden"": true}, {""input"": 0, ""output"": ""F"", ""hidden"": true}, {""input"": 1, ""output"": ""F"", ""hidden"": true}]","def solve(score):
     if score >= 90:
         return ""A""
     elif score >= 80:
