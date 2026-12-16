@@ -8,6 +8,42 @@ Live demo: <https://algorithm-fa2e.web.app/>. This deployment preserves the exis
 sequencing and curriculum; answers are self-reported. Public contributor/source
 credits are available at <https://algorithm-fa2e.web.app/credits.html>.
 
+## The sequencing algorithm
+
+Developed as a demonstration of the February-April 2026 FOSSEE internship
+research. Sarthak Kulkarni worked on the sequencing specification, mastery/retry
+rules, architecture contracts, integration review and demo; Abhishek Chavan
+collaborated on backend/API implementation. Guidance came from Prof. Kushal Shah
+and Prof. Prabhu Ramachandran. [YAKSH](https://github.com/FOSSEE/online_test) is
+FOSSEE's existing platform, not a platform authored by this project.
+
+The browser implementation is in
+[`sequencingService.ts`](src/services/sequencingService.ts). Its state tracks the
+concept, error category, previously answered questions, recent questions,
+attempt count, unhinted-correct streak, retry counter and selection mode.
+
+| Event | Current demonstration behavior |
+| --- | --- |
+| Start a concept | Begin in sequential error-category mode with zero practice attempts/streak |
+| First-time correct answer without a hint | Count the unique attempt, increase the streak and advance the sequential category |
+| Incorrect, hinted or repeated answer | Reset the streak; unique questions count toward attempts; update retry bookkeeping |
+| At least eight unique attempts but fewer than four consecutive eligible correct answers | Move to random category selection |
+| At least eight unique attempts and a streak of four | Mark the concept mastered in this tab's practice state |
+| Requested question pool exhausted | Relax recent exclusions, try any unseen question in the concept, then allow repeats |
+
+The retry counter allows two retry indications before the escape branch. The
+demo's random selector and pool fallback can choose a different category even
+when a UI message describes a same-type retry; that message is not a strict
+routing guarantee. The recent-question window contains three entries. These are
+implementation details of the current demo, not evidence of learning gains.
+
+The separate Python research backend uses deterministic state-derived seeded
+selection and its own state-transition rules. This browser demo uses
+`Math.random()` and is not an identical implementation or a deployed YAKSH
+integration. Correct/Wrong/Hint actions are self-reported; no code execution,
+automated grading or validated mastery assessment is claimed. The existing
+algorithm and curriculum have not been rewritten for publication.
+
 ## Run locally
 
 Requires Node.js and npm. Run `npm ci`, then `npm run dev`.
