@@ -51,6 +51,12 @@ service needs an authenticated server with per-user quotas and spending limits.
 
 ## Recovery after credential exposure
 
+Status on 2026-12-16: the historical shared OpenRouter credential returns HTTP
+401 from the provider's key-metadata endpoint. It is not used by the current
+BYOK implementation. The tested Firestore rules were deployed to the configured
+named database and read back with an exact source match. A hosted copy of this
+demo must be rebuilt from the current source to use local practice progress.
+
 Revoke the previously committed OpenRouter key in the provider dashboard and
 review usage. A Git history cleanup does not revoke a credential or remove old
 deployments, cached files, or other clones. Rebuild and redeploy any hosted demo
