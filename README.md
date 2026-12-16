@@ -13,14 +13,21 @@ and its access rules.
 
 ## Hint behavior and credentials
 
-Hints now use local debugging rules. They make no model request and require no
-OpenRouter or Gemini key. The guide is labeled accordingly in the interface.
-Earlier revisions included an unsafe browser-side provider integration; it has
-been removed. Provider keys must never be embedded in browser code or Vite
-environment definitions.
+The optional OpenRouter key field is empty by default. With no key, hints use
+local debugging rules and make no model request. Users can enter their own key
+in the AI hints settings to request Claude Sonnet 4.5 hints directly from
+OpenRouter. The question and code are sent to that provider and use the user's
+own account credits. Configure spending limits in your provider account.
 
-Restoring remote AI hints requires a server that holds credentials, authenticates
-users, validates inputs, and enforces per-user quotas and provider spending limits.
+The key is held in React memory only, never saved to browser storage, Firestore,
+logs, source code, or build configuration. Clear it with **Clear key**, sign out,
+or reload. An in-flight request may finish after clearing the key. Browser code
+and extensions can access values entered into the page, so use BYOK only on a
+deployment you trust. No shared project key is included.
+
+Earlier revisions included a hard-coded provider key; it has been removed.
+Do not put provider secrets in Vite environment definitions. A future shared-key
+service needs an authenticated server with per-user quotas and spending limits.
 
 ## Recovery after credential exposure
 

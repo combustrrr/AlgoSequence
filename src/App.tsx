@@ -49,6 +49,7 @@ export default function App() {
   const [streakResetWarning, setStreakResetWarning] = useState(false);
   const [fetchingQuestion, setFetchingQuestion] = useState(false);
   const [fetchingHint, setFetchingHint] = useState(false);
+  const [hintApiKey, setHintApiKey] = useState('');
   const [aiHint, setAiHint] = useState<string | null>(null);
   const [debugInfo, setDebugInfo] = useState<{ systemPrompt: string; userMessage: string; error?: string } | null>(null);
   const [showDebug, setShowDebug] = useState(false);
@@ -71,6 +72,7 @@ export default function App() {
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setHintApiKey('');
       setUser(user);
       setLoading(false);
       // Seed on first load
@@ -174,7 +176,7 @@ export default function App() {
     } else if (actionType === 'Wrong') {
       setActionToast({ type: 'wrong', message: '❌ Try again' });
     } else if (actionType === 'Hint') {
-      setActionToast({ type: 'hint', message: '💡 Preparing local debugging hint...' });
+      setActionToast({ type: 'hint', message: '💡 Preparing debugging hint...' });
       setFetchingHint(true);
       try {
         // Since we don't have a real editor, we pass a description of the buggy approach (trapDesc) 
@@ -183,7 +185,8 @@ export default function App() {
           question.problemText, 
           `# Draft containing: ${question.errorType}\n# Issue: ${question.trapDesc}\n${question.solutionCode}`, 
           "", 
-          ""
+          "",
+          hintApiKey
         );
         setAiHint(res.hint);
         setDebugInfo(res.debugInfo);
@@ -256,6 +259,20 @@ export default function App() {
     loadQuestion(user.uid, currentConcept!);
   };
 
+  const byokSettings = (
+    <details className="rounded-xl border border-app-border bg-app-surface p-3 text-sm">
+      <summary className="cursor-pointer font-semibold">AI hints: {hintApiKey.trim() ? 'Your OpenRouter key' : 'Local hints (no key)'}</summary>
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <label htmlFor="hint-api-key">OpenRouter API key (optional)</label>
+        <input id="hint-api-key" type="password" value={hintApiKey}
+          onChange={e => setHintApiKey(e.target.value)} autoComplete="off" spellCheck={false}
+          placeholder="Enter your own key" className="rounded border border-app-border bg-app p-2 text-app-p" />
+        <button type="button" onClick={() => setHintApiKey('')} className="text-app-accent">Clear key</button>
+        <p className="w-full text-app-s">Blank by default. Kept in memory until cleared, sign-out or reload. AI hints send the question and code directly to OpenRouter using your account credits (Claude Sonnet 4.5). Only enter a key on a deployment you trust.</p>
+      </div>
+    </details>
+  );
+
   if (loading) {
     return (
       <div className="flex items-center justify-center min-h-screen bg-app">
@@ -314,6 +331,7 @@ export default function App() {
             </div>
           </header>
 
+          {byokSettings}
           <main className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {CONCEPTS_DATA.map((c, i) => {
               const isMastered = allProgress[c.id]?.isMastered || false;
@@ -382,7 +400,7 @@ export default function App() {
                 <div className="flex items-center justify-between px-6 py-3">
                   <div className="flex items-center gap-2">
                     <BrainCircuit className="w-5 h-5 text-white" />
-                    <span className="text-white font-bold text-xs uppercase tracking-widest">Local Debugging Guide</span>
+                    <span className="text-white font-bold text-xs uppercase tracking-widest">Debugging Guide</span>
                   </div>
                   <button 
                     onClick={() => setAiHint(null)}
@@ -459,6 +477,7 @@ export default function App() {
         )}
       </AnimatePresence>
 
+      <div className="px-6 py-2">{byokSettings}</div>
       {/* Universal Header */}
       <header className="h-16 border-b border-app-border flex items-center justify-between px-6 bg-app-surface shrink-0">
         <div className="flex items-center gap-3">
