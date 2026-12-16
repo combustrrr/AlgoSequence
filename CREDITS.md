@@ -27,8 +27,10 @@ The full seed CSV in `src/seed.ts` matches the private internship archive
 `combustrrr/fosseeinternshipreport/all_codebase.txt` (checked 2026-12-16).
 Its work chronicles record Sarthak's concepts C1/C3/C5 and Abhishek's C2/C4/C6.
 The existing curriculum is retained; no replacement bank was introduced.
-This records the project's internal provenance, not independently verified rights
-to sublicense any externally supplied question. The unused seed module is not
+On 2026-12-16, Sarthak Kulkarni confirmed authority to publish the complete
+project and curriculum as open source. Original project code, documentation and
+curriculum are released under the MIT License. This does not relicense external
+works or imply independent verification of ownership. The unused seed module is not
 distributed in the production bundle; the existing bank is read after sign-in.
 Questions/solutions are demonstration content, not secure exams or certified mastery.
 
@@ -37,5 +39,5 @@ The hosted [credits page](https://algorithm-fa2e.web.app/credits.html) and
 credit the software actually installed for the build. No insurer PDFs, medical
 records, satellite imagery or external image datasets are shipped with the demo.
 
-Original project code remains private under [LICENSE](LICENSE). External
+Original project material is available under the [MIT License](LICENSE). External
 libraries, provider services and any supplied content retain their own terms.

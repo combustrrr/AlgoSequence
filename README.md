@@ -34,7 +34,8 @@ not change live Firebase rules. A production grader must compute results in a
 trusted server and administer assessment records separately.
 
 See [CREDITS.md](CREDITS.md) for collaborators, external dependencies, providers
-and question-content provenance; [LICENSE](LICENSE) retains private-code rights.
+and question-content provenance. Original project code, documentation and curriculum
+are available under the [MIT License](LICENSE); third-party works retain their own terms.
 
 ## Hint behavior and credentials
 
