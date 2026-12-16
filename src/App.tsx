@@ -28,6 +28,7 @@ import {
 import { motion, AnimatePresence } from 'motion/react';
 import Confetti from 'react-confetti';
 import { seedQuestions } from './seed';
+import { localDemoProgress } from './services/localDemoProgress';
 
 const provider = new GoogleAuthProvider();
 
@@ -73,10 +74,10 @@ export default function App() {
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       setHintApiKey('');
+      localDemoProgress.clear();
       setUser(user);
       setLoading(false);
-      // Seed on first load
-      seedQuestions();
+      // Question-bank administration is explicit, never triggered by student login.
     });
     return () => unsubscribe();
   }, []);
@@ -487,7 +488,7 @@ export default function App() {
         <div className="flex items-center gap-6 text-xs text-app-s">
           <div className="flex items-center gap-2">
             <div className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-            DB: Connected
+            Question bank: Firestore · Progress: local practice
           </div>
           
           <button 

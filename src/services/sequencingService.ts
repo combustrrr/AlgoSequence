@@ -12,6 +12,7 @@ import {
   limit
 } from 'firebase/firestore';
 import { db, auth } from '../firebase.ts';
+import { localDemoProgress } from './localDemoProgress';
 
 export const ERROR_TYPES = [
   'Syntax',
@@ -63,31 +64,12 @@ function pickRandomExcluding(max: number, exclude: number | null): number {
 
 export const sequencingService = {
   async getAllProgress(userId: string): Promise<UserProgress[]> {
-    const q = query(
-      collection(db, 'userProgress'),
-      where('userId', '==', userId)
-    );
-    const snap = await getDocs(q);
-    return snap.docs.map(docData => {
-      const data = docData.data();
-      return { 
-        id: docData.id, 
-        ...data,
-        forcedRetries: data.forcedRetries || 0,
-        recentQuestionIds: data.recentQuestionIds || [],
-        lastErrorTypeIndex: data.lastErrorTypeIndex ?? null
-      } as UserProgress;
-    });
+    if (auth.currentUser?.uid !== userId) throw new Error('Sign in to use practice progress');
+    return localDemoProgress.list(userId);
   },
 
   async startConcept(userId: string, conceptId: string): Promise<void> {
-    const q = query(
-      collection(db, 'userProgress'),
-      where('userId', '==', userId),
-      where('conceptId', '==', conceptId),
-      limit(1)
-    );
-    const snap = await getDocs(q);
+    const existing = await this.getUserProgress(userId, conceptId);
     
     const resetData = {
       attempts: 0,
@@ -102,27 +84,12 @@ export const sequencingService = {
       // but they can practice again from zero.
     };
 
-    if (!snap.empty) {
-       await updateDoc(snap.docs[0].ref, resetData);
-    } else {
-       await addDoc(collection(db, 'userProgress'), {
-         userId,
-         conceptId,
-         isMastered: false,
-         ...resetData
-       });
-    }
+    localDemoProgress.save({ ...existing, ...resetData, mode: 'sequential' });
   },
 
   async getUserProgress(userId: string, conceptId: string): Promise<UserProgress> {
-    const q = query(
-      collection(db, 'userProgress'),
-      where('userId', '==', userId),
-      where('conceptId', '==', conceptId),
-      limit(1)
-    );
-    const snap = await getDocs(q);
-    if (snap.empty) {
+    const existing = (await this.getAllProgress(userId)).find(p => p.conceptId === conceptId);
+    if (!existing) {
       const newProgress: Omit<UserProgress, 'id'> = {
         userId,
         conceptId,
@@ -136,18 +103,11 @@ export const sequencingService = {
         answeredQuestionIds: [],
         recentQuestionIds: []
       };
-      const docRef = await addDoc(collection(db, 'userProgress'), newProgress);
-      return { id: docRef.id, ...newProgress };
+      const record = { id: crypto.randomUUID(), ...newProgress };
+      localDemoProgress.save(record);
+      return record;
     }
-    const docData = snap.docs[0];
-    const data = docData.data();
-    return { 
-      id: docData.id, 
-      ...data,
-      forcedRetries: data.forcedRetries || 0,
-      recentQuestionIds: data.recentQuestionIds || [],
-      lastErrorTypeIndex: data.lastErrorTypeIndex ?? null
-    } as UserProgress;
+    return existing;
   },
 
   async getNextQuestion(userId: string, conceptId: string): Promise<Question | null> {
@@ -207,9 +167,9 @@ export const sequencingService = {
     isCorrect: boolean, 
     usedHint: boolean
   ) {
-    const progressDoc = doc(db, 'userProgress', progressId);
-    const snap = await getDoc(progressDoc);
-    const progress = snap.data() as UserProgress;
+    if (auth.currentUser?.uid !== userId) throw new Error('Sign in to use practice progress');
+    const progress = localDemoProgress.get(progressId, userId);
+    if (progress.conceptId !== question.concept) throw new Error('Question concept mismatch');
 
     const isFirstTime = !(progress.answeredQuestionIds || []).includes(question.id);
     const goldenYes = isCorrect && !usedHint && isFirstTime;
@@ -288,8 +248,9 @@ export const sequencingService = {
         }
     }
 
-    // Update DB
-    await updateDoc(progressDoc, {
+    // Local practice state only: never write self-reported grades to Firestore.
+    localDemoProgress.save({
+      ...progress,
       attempts,
       streak,
       mode,
@@ -299,16 +260,6 @@ export const sequencingService = {
       isMastered,
       answeredQuestionIds,
       recentQuestionIds
-    });
-
-    // Record submission externally
-    await addDoc(collection(db, 'submissions'), {
-      userId,
-      questionId: question.id,
-      conceptId: question.concept,
-      isCorrect,
-      usedHint,
-      timestamp: serverTimestamp()
     });
 
     return { 

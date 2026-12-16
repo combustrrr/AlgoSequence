@@ -1,62 +1,22 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Default Deny
-    match /{document=**} {
-      allow read, write: if false;
-    }
-
-    // Helper functions
-    function isSignedIn() {
-      return request.auth != null;
-    }
-
-    function isOwner(userId) {
-      return isSignedIn() && request.auth.uid == userId;
-    }
-
-    function isValidId(id) {
-      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
-    }
-
-    // Question Rules
+    function signedIn() { return request.auth != null; }
+    function admin() { return signedIn() && request.auth.token.admin == true; }
     match /questions/{questionId} {
-      allow read: if isSignedIn();
-      allow write: if isSignedIn(); // Allow seeding from client for now
+      allow read: if signedIn();
+      allow write: if admin();
     }
-
-    // User Progress Rules
+    // Self-reported demo progress lives in tab memory, never an authoritative DB.
+    // Only a future trusted grading service may maintain assessment records.
     match /userProgress/{progressId} {
-      function isValidUserProgress(data) {
-        return data.userId is string && data.userId == request.auth.uid &&
-               data.conceptId is string &&
-               data.attempts is number && data.attempts >= 0 &&
-               data.streak is number && data.streak >= 0 &&
-               data.isMastered is bool &&
-               data.mode in ['sequential', 'random'];
-      }
-
-      allow get: if isSignedIn() && resource.data.userId == request.auth.uid;
-      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
-      allow create: if isSignedIn() && isValidUserProgress(request.resource.data);
-      allow update: if isSignedIn() && resource.data.userId == request.auth.uid && 
-                       isValidUserProgress(request.resource.data) &&
-                       request.resource.data.userId == resource.data.userId; 
-      allow delete: if false;
+      allow read: if signedIn() && resource.data.userId == request.auth.uid;
+      allow write: if false;
     }
-
-    // Submission Rules
     match /submissions/{submissionId} {
-      function isValidSubmission(data) {
-        return data.userId is string && data.userId == request.auth.uid &&
-               data.questionId is string &&
-               data.isCorrect is bool &&
-               data.timestamp is timestamp;
-      }
-
-      allow read: if isSignedIn() && (resource == null || resource.data.userId == request.auth.uid);
-      allow create: if isSignedIn() && isValidSubmission(request.resource.data);
-      allow update, delete: if false;
+      allow read: if signedIn() && resource.data.userId == request.auth.uid;
+      allow write: if false;
     }
+    match /{document=**} { allow read, write: if false; }
   }
 }

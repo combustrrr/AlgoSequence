@@ -11,6 +11,26 @@ Use `npm run lint` for TypeScript checks and `npm run build` for a production bu
 Firebase login and database features require the configured Firebase project
 and its access rules.
 
+## Practice state and question-bank administration
+
+This is a self-reported practice demonstration, not a graded assessment.
+Progress now stays in this tab's memory and clears on reload/sign-out; it is
+never written as an authoritative Firestore grade. The question bank remains
+readable to signed-in users. Only a trusted Firebase custom claim `admin=true`
+allows question-bank writes, including seeding. Student login no longer seeds data.
+`seedQuestions` checks that claim before any write; set admin claims only through
+an owner-controlled Admin SDK environment, never from a browser input.
+
+The checked-in rules deny all client writes to `userProgress` and `submissions`.
+Deploy them to the configured named database with
+`firebase deploy --only firestore:rules --project gen-lang-client-0878460169`.
+Deployment requires the project owner's CLI sign-in. Source changes alone do
+not change live Firebase rules. A production grader must compute results in a
+trusted server and administer assessment records separately.
+
+See [CREDITS.md](CREDITS.md) for collaborators, external dependencies, providers
+and question-content provenance; [LICENSE](LICENSE) retains private-code rights.
+
 ## Hint behavior and credentials
 
 The optional OpenRouter key field is empty by default. With no key, hints use

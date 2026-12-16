@@ -1,5 +1,6 @@
 import { collection, doc, setDoc, getDocs } from 'firebase/firestore';
 import { db } from './firebase.ts';
+import { auth } from './firebase.ts';
 
 const csvData = `C1_CONDITION_OP_001,Concept 1: Conditionals [If-else],(E) Condition,C1_CONDITION_OP,Students often confuse even/odd logic by using division instead of the modulo operator (%) to check remainders.,"Given an integer, return True if it is even, else return False.","[{""input"": 10, ""output"": true, ""hidden"": false}, {""input"": 7, ""output"": false, ""hidden"": false}, {""input"": 0, ""output"": true, ""hidden"": true}, {""input"": 1, ""output"": false, ""hidden"": true}, {""input"": -1, ""output"": false, ""hidden"": true}]","def solve(n):
     if n % 2 == 0:
@@ -455,6 +456,8 @@ C3_COMPUTATION_MATH_001,Concept 3: Loops with Lists,(D) Computation,C3_COMPUTATI
     return [count, total]"`;
 
 export async function seedQuestions() {
+  const token = await auth.currentUser?.getIdTokenResult();
+  if (token?.claims.admin !== true) throw new Error('Administrator access required for question seeding');
   const snap = await getDocs(collection(db, 'questions'));
   if (snap.size >= 40) {
     console.log('Questions already seeded with sufficient count:', snap.size);
