@@ -4,10 +4,15 @@ React/Vite and Firestore demonstration of adaptive question sequencing for a
 YAKSH research prototype. This is a separate demo, not the production YAKSH
 platform or the Python sequencing backend.
 
+Live demo: <https://algorithm-fa2e.web.app/>. This deployment preserves the existing
+sequencing and curriculum; answers are self-reported. Public contributor/source
+credits are available at <https://algorithm-fa2e.web.app/credits.html>.
+
 ## Run locally
 
 Requires Node.js and npm. Run `npm ci`, then `npm run dev`.
 Use `npm run lint` for TypeScript checks and `npm run build` for a production build.
+The build also generates upstream license/NOTICE text under `public/`.
 Firebase login and database features require the configured Firebase project
 and its access rules.
 
@@ -56,6 +61,12 @@ Status on 2026-12-16: the historical shared OpenRouter credential returns HTTP
 BYOK implementation. The tested Firestore rules were deployed to the configured
 named database and read back with an exact source match. A hosted copy of this
 demo must be rebuilt from the current source to use local practice progress.
+
+The current frontend has been deployed to the existing `algorithm-fa2e` Hosting
+site. Its origin is authorized for Firebase sign-in on the original authentication
+project. Deployment command: `firebase deploy --only hosting --project algorithm-fa2e`.
+The Firestore deployment remains a separate explicit command against its own
+project; do not deploy all targets to the hosting project indiscriminately.
 
 Revoke the previously committed OpenRouter key in the provider dashboard and
 review usage. A Git history cleanup does not revoke a credential or remove old

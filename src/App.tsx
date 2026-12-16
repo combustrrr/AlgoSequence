@@ -298,6 +298,7 @@ export default function App() {
           <div className="space-y-2">
             <h1 className="text-4xl font-bold text-app-p tracking-tight">ALGO<span className="text-app-accent">SEQUENCE</span></h1>
             <p className="text-app-s text-lg">Master programming concepts with our intelligent sequencing algorithm.</p>
+            <p className="text-app-s text-sm">Algorithm demonstration with self-reported answers. <a className="text-app-accent underline" href="/credits.html">Contributors and sources</a></p>
           </div>
           <button
             onClick={() => signInWithPopup(auth, provider)}

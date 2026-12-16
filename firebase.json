@@ -2,5 +2,19 @@
   "firestore": [{
     "database": "ai-studio-28ae5b82-aae9-4db9-bd76-d145d4e8ee00",
     "rules": "firestore.rules"
-  }]
+  }],
+  "hosting": {
+    "site": "algorithm-fa2e",
+    "public": "dist",
+    "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
+    "headers": [
+      { "source": "**", "headers": [
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
+        { "key": "X-Frame-Options", "value": "SAMEORIGIN" }
+      ]},
+      { "source": "/assets/**", "headers": [{ "key": "Cache-Control", "value": "public,max-age=31536000,immutable" }] }
+    ],
+    "rewrites": [{ "source": "**", "destination": "/index.html" }]
+  }
 }

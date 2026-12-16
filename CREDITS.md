@@ -23,11 +23,19 @@ External services/software:
   [Anthropic Claude model](https://www.anthropic.com/claude): optional BYOK hints.
   No model was trained or authored by this project.
 
-The seed question bank's exact source and reuse permissions remain unverified.
-Do not claim that all examples are independently authored or redistribute this
-content under a new license without establishing its provenance. Existing
-questions are demonstration content, including visible solutions; this app does
-not provide secure exams, execution-based grading or certified mastery.
+The full seed CSV in `src/seed.ts` matches the private internship archive
+`combustrrr/fosseeinternshipreport/all_codebase.txt` (checked 2026-12-16).
+Its work chronicles record Sarthak's concepts C1/C3/C5 and Abhishek's C2/C4/C6.
+The existing curriculum is retained; no replacement bank was introduced.
+This records the project's internal provenance, not independently verified rights
+to sublicense any externally supplied question. The unused seed module is not
+distributed in the production bundle; the existing bank is read after sign-in.
+Questions/solutions are demonstration content, not secure exams or certified mastery.
+
+The hosted [credits page](https://algorithm-fa2e.web.app/credits.html) and
+[third-party notices](https://algorithm-fa2e.web.app/THIRD_PARTY_NOTICES.txt)
+credit the software actually installed for the build. No insurer PDFs, medical
+records, satellite imagery or external image datasets are shipped with the demo.
 
 Original project code remains private under [LICENSE](LICENSE). External
 libraries, provider services and any supplied content retain their own terms.
