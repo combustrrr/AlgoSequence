@@ -115,3 +115,9 @@ Firebase web configuration identifies the client application and is not a
 provider secret. Database protection depends on Firebase Authentication and
 deployed Firestore rules. This cleanup is scoped to provider credentials and
 the browser hint integration; it is not a production security certification.
+
+## Public project overview and QR card
+
+Read the [public project overview](https://combustrrr.github.io/project-overviews/algosequence/) or use the
+[QR card and downloadable summary](docs/portfolio/README.md). Source-code
+visibility, application licences and third-party rights remain unchanged.
