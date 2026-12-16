@@ -174,7 +174,7 @@ export default function App() {
     } else if (actionType === 'Wrong') {
       setActionToast({ type: 'wrong', message: '❌ Try again' });
     } else if (actionType === 'Hint') {
-      setActionToast({ type: 'hint', message: '💡 AI Guide analyzing...' });
+      setActionToast({ type: 'hint', message: '💡 Preparing local debugging hint...' });
       setFetchingHint(true);
       try {
         // Since we don't have a real editor, we pass a description of the buggy approach (trapDesc) 
@@ -382,7 +382,7 @@ export default function App() {
                 <div className="flex items-center justify-between px-6 py-3">
                   <div className="flex items-center gap-2">
                     <BrainCircuit className="w-5 h-5 text-white" />
-                    <span className="text-white font-bold text-xs uppercase tracking-widest">AI Logic Guide</span>
+                    <span className="text-white font-bold text-xs uppercase tracking-widest">Local Debugging Guide</span>
                   </div>
                   <button 
                     onClick={() => setAiHint(null)}
